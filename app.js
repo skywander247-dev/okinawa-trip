@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.1";
+      var APP_VERSION = "v2.2";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -732,9 +732,7 @@
         openDelaySort: null,
         openListId: null,
         wishInputs: {}, // keyed by stopId|category so drafts never leak across stops
-        wishDraftPhotos: {},
-        wishDraftPhotoIds: {},   // wishKey -> unique draft photo id in IndexedDB
-        wishDraftPersisted: {},  // wishKey -> draft write verified in IndexedDB
+        wishDraftList: {},       // wishKey -> [{ id, photo, persisted }] (supports multi-photo pick)
         wishNotice: null,
         wishError: null,
         wishPhotoBusy: false,
@@ -1682,19 +1680,18 @@
           return wishPhotoCache;
         }).then(function (cache) {
           wishPhotoLoadPromise = null;
-          // Restore picked-but-not-added draft photos.
-          Object.keys(cache).forEach(function (pid) {
+          // Restore picked-but-not-added draft photos (multi-photo list).
+          ui.wishDraftList = {};
+          Object.keys(cache).sort(function (a, b) {
+            return ((cache[a] && cache[a].createdAt) || 0) - ((cache[b] && cache[b].createdAt) || 0);
+          }).forEach(function (pid) {
             if (pid.indexOf("draft|") !== 0) return;
             if (referencedPhotoIds()[pid]) return; // already a saved item's photo
             var parts = pid.split("|");
             if (parts.length < 3) return;
             var dKey = parts[1] + "|" + parts[2];
-            var prev = ui.wishDraftPhotos[dKey];
-            if (!prev || (cache[pid].createdAt || 0) >= (prev.createdAt || 0)) {
-              ui.wishDraftPhotos[dKey] = cache[pid];
-              ui.wishDraftPhotoIds[dKey] = pid;
-              ui.wishDraftPersisted[dKey] = true;
-            }
+            if (!Array.isArray(ui.wishDraftList[dKey])) ui.wishDraftList[dKey] = [];
+            ui.wishDraftList[dKey].push({ id: pid, photo: cache[pid], persisted: true });
           });
           if (ui.openListId != null || ui.tab === "video" ||
               ui.tab === "settle" || ui.tab === "backup") {
@@ -2005,50 +2002,64 @@
         input.setAttribute("aria-label", "選擇清單照片");
         input.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
         input.addEventListener("change", function () {
-          var file = input.files && input.files[0];
+          var files = Array.prototype.slice.call(input.files || []);
           var target = wishPhotoTarget;
           wishPhotoTarget = null;
           input.value = "";
-          if (!file || !target) return;
+          if (!files.length || !target) return;
           ui.wishPhotoBusy = true;
           ui.wishError = null;
+          ui.wishNotice = files.length > 1
+            ? ("正在處理 " + files.length + " 張照片並暫存到這支手機…")
+            : "照片處理中…";
           render();
-          processWishPhotoFile(file).then(function (photo) {
-            if (target.type === "draft") {
-              var dKey = wishKey(target.stopId, target.cat);
-              // Unique draft id: on 新增 the item references this very
-              // record, so the photo is never copied a second time
-              // (the old draft+final double-write doubled the peak
-              // footprint of every photo add). A fresh id per pick
-              // also means a later pick can never overwrite a saved
-              // item's photo.
-              var draftId = "draft|" + dKey + "|" +
-                Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-              var replacedId = ui.wishDraftPhotoIds[dKey];
-              ui.wishDraftPhotos[dKey] = photo;
-              ui.wishDraftPhotoIds[dKey] = draftId;
-              ui.wishDraftPersisted[dKey] = false;
-              ui.wishNotice = "照片已選好，正在暫存到這支手機…";
-              render();
-              // Persist the draft itself (IndexedDB Blob) so closing the
-              // app before pressing 新增 does not lose the picked photo.
-              return wishPhotoPut(draftId, photo, target.stopId)
-                .then(function () {
-                  ui.wishDraftPersisted[dKey] = true;
-                  if (replacedId && replacedId !== draftId &&
-                      !referencedPhotoIds()[replacedId])
-                    wishPhotoDelete(replacedId);
-                  ui.wishPhotoBusy = false;
-                  ui.wishNotice = "照片已選好並暫存在這支手機：可不填文字，直接按「新增」加入清單；先關閉程式也不會消失。";
-                  render();
-                })
-                .catch(function () {
-                  ui.wishPhotoBusy = false;
-                  ui.wishNotice = null;
-                  ui.wishError = "照片已選好，但暫存失敗（空間可能不足）；請不要關閉程式，直接按「新增」加入清單，並到「備份」看儲存容量。";
-                  render();
+          if (target.type === "draft") {
+            var dKey = wishKey(target.stopId, target.cat);
+            if (!Array.isArray(ui.wishDraftList[dKey])) ui.wishDraftList[dKey] = [];
+            var added = 0, persistFailed = 0, readFailed = 0;
+            var chain = Promise.resolve();
+            files.forEach(function (file, idx) {
+              chain = chain.then(function () {
+                return processWishPhotoFile(file).then(function (photo) {
+                  var draftId = "draft|" + dKey + "|" +
+                    Date.now().toString(36) + "-" + idx + "-" + Math.random().toString(36).slice(2, 7);
+                  var entry = { id: draftId, photo: photo, persisted: false };
+                  ui.wishDraftList[dKey].push(entry);
+                  added++;
+                  return wishPhotoPut(draftId, photo, target.stopId).then(function () {
+                    entry.persisted = true;
+                  }).catch(function () {
+                    persistFailed++;
+                  });
+                }).catch(function () {
+                  readFailed++;
                 });
-            }
+              });
+            });
+            chain.then(function () {
+              ui.wishPhotoBusy = false;
+              var totalDrafts = (ui.wishDraftList[dKey] || []).length;
+              if (added && !persistFailed) {
+                ui.wishNotice = "已選好 " + totalDrafts + " 張照片並暫存在這支手機：可不填文字直接按「新增」" +
+                  (totalDrafts > 1 ? "（會自動建立 " + totalDrafts + " 筆項目）" : "加入清單") +
+                  "；不需要某張可按縮圖右上角「✕」移除。";
+              } else if (added && persistFailed) {
+                ui.wishNotice = null;
+                ui.wishError = "照片已選好（共 " + totalDrafts + " 張），但有 " + persistFailed +
+                  " 張暫存失敗（空間可能不足）；請不要關閉程式，直接按「新增」加入清單，並到「備份」看儲存容量。";
+              } else {
+                ui.wishNotice = null;
+              }
+              if (readFailed) {
+                var rMsg = "有 " + readFailed + " 張照片無法讀取（HEIC 可能不支援），請改選 JPG／PNG 或先截圖再選。";
+                ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg) : rMsg;
+              }
+              render();
+            });
+            return;
+          }
+          var file = files[0];
+          processWishPhotoFile(file).then(function (photo) {
             var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
             if (!item) { ui.wishPhotoBusy = false; render(); return null; }
             var oldId = item.photoId || null;
@@ -2065,8 +2076,6 @@
               render();
               if (oldId && oldId !== newId) wishPhotoDelete(oldId);
             }).catch(function () {
-              // IndexedDB write failed: keep the old photo referenced;
-              // the new one stays only in memory for JSON export.
               if (!oldId) { item.photoId = newId; save(); }
               ui.wishError = oldId
                 ? "新照片儲存失敗，已保留原照片；請到「備份」看儲存容量，或用「備份」分頁匯出完整備份 ZIP（含照片）。"
@@ -2087,6 +2096,7 @@
       function pickWishPhoto(target) {
         wishPhotoTarget = target;
         var input = ensureWishPhotoInput();
+        input.multiple = (target && target.type === "draft");
         input.value = "";
         input.click();
       }
@@ -5829,7 +5839,7 @@
         store._rev = Math.max(store._rev || 0, prevRev) + 1;
         save();
         ui.wishInputs = {};
-        ui.wishDraftPhotos = {};
+        ui.wishDraftList = {};
         ui.expAmount = "";
         ui.expNote = "";
         saveDrafts();
@@ -6044,7 +6054,7 @@
         ui.openListId = null;
         ui.editingWish = null;
         ui.wishInputs = {};
-        ui.wishDraftPhotos = {};
+        ui.wishDraftList = {};
         try { window.localStorage.removeItem(DRAFT_KEY); } catch (e) {}
         ui.wishNotice = null;
         ui.wishError = null;
@@ -6363,7 +6373,8 @@
         html += '<p class="sub">在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>';
         html += helpDetails("wish-storage", "清單與照片的儲存說明",
           '<p>按「新增」即自動儲存，不需再按儲存；清單上方會顯示「✓ 已儲存 時間」，若顯示「儲存失敗」請先匯出完整備份 ZIP。還沒按新增的文字與已選照片也會先暫存在這支手機，關閉程式重開會還原。</p>' +
-          '<p>可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「備份」分頁看；建議定期在「備份」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
+          '<p>按「加照片」可<strong>一次勾選多張照片</strong>，也可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「備份」分頁看；建議定期在「備份」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
+          '<p><strong>iPhone 小提醒：</strong>若之前授權 Safari「限制取用照片」，點加照片時 iOS 會先跳出管理授權畫面，此時按右上角藍色「✓」會把已授權的那張照片直接送出；建議到 iPhone「設定 → App → Safari → 照片」改為「完整取用」，即可一次自由勾選多張照片，按取消也不會誤送出。</p>' +
           (wishStoragePersisted === true
             ? '<p>本機儲存保護：已啟用。</p>'
             : wishStoragePersisted === false
@@ -6430,24 +6441,34 @@
             });
             html += "</ul>";
           }
-          var draft = ui.wishDraftPhotos[wishKey(s.id, cat.key)];
-          if (draft) {
-            html += '<div class="wish-draft"><span class="t">照片已選好，可不填文字直接按「新增」。</span>' +
-              '<img src="' + esc(photoThumbUrl(draft)) + '" alt="已選的清單照片預覽">' +
-              '<span class="wish-actions">' +
+          var drafts = ui.wishDraftList[wishKey(s.id, cat.key)] || [];
+          if (drafts.length) {
+            html += '<div class="wish-draft"><span class="t">已選好 <strong>' + drafts.length +
+              '</strong> 張照片，可不填文字直接按「新增」' +
+              (drafts.length > 1 ? '（將建立 ' + drafts.length + ' 筆項目）' : '') + '。</span>' +
+              '<div class="wish-draft-grid">';
+            drafts.forEach(function (d, di) {
+              html += '<div class="wish-draft-item">' +
+                '<img src="' + esc(photoThumbUrl(d.photo)) + '" alt="已選的清單照片預覽 ' + (di + 1) + '">' +
+                '<button type="button" class="wish-draft-x" data-wish-draft-remove-one="' + cat.key +
+                '" data-draft-idx="' + di + '" aria-label="移除第 ' + (di + 1) + ' 張已選照片">✕</button></div>';
+            });
+            html += '</div><span class="wish-actions">' +
               '<button type="button" class="wish-mini wish-photo-btn" data-wish-draft-pick="' + cat.key +
-              '" aria-label="更換已選照片：' + esc(cat.label) + '">換照片</button>' +
+              '" aria-label="繼續加選照片：' + esc(cat.label) + '">+ 再加照片</button>' +
               '<button type="button" class="wish-mini danger" data-wish-draft-remove="' + cat.key +
-              '" aria-label="移除已選照片：' + esc(cat.label) + '">移除</button></span></div>';
+              '" aria-label="移除全部已選照片：' + esc(cat.label) + '">' +
+              (drafts.length > 1 ? '全部移除' : '移除') + '</button></span></div>';
           }
           html += '<div class="wish-add"><input class="input" data-wish-input="' + cat.key +
             '" maxlength="200" placeholder="' + esc(cat.hint) + '" aria-label="新增' + esc(cat.label) +
             '項目：' + esc(s.title) + '" value="' + esc(ui.wishInputs[wishKey(s.id, cat.key)] || "") + '">' +
-            (draft ? "" :
+            (drafts.length ? "" :
               '<button type="button" class="btn wish-photo-btn" data-wish-draft-pick="' + cat.key +
               '" aria-label="為' + esc(cat.label) + '項目加照片">加照片</button>') +
             '<button type="button" class="btn primary" data-wish-add="' + cat.key +
-            '" aria-label="新增' + esc(cat.label) + '項目">新增</button></div>';
+            '" aria-label="新增' + esc(cat.label) + '項目">' +
+            (drafts.length > 1 ? ('新增 (' + drafts.length + '張)') : '新增') + '</button></div>';
           html += "</div>";
         });
         html += "</section>";
@@ -7802,37 +7823,45 @@
           var stopId = ui.openListId;
           var key = wishKey(stopId, catKey);
           var text = (ui.wishInputs[key] || "").trim().slice(0, 200);
-          var draft = ui.wishDraftPhotos[key];
-          if (!text && !draft) {
-            ui.wishError = "請輸入文字，或先按「加照片」選一張照片（只放照片也可以）。";
+          var drafts = (ui.wishDraftList[key] || []).slice();
+          if (!text && !drafts.length) {
+            ui.wishError = "請輸入文字，或先按「加照片」選照片（可一次選多張，只放照片也可以）。";
             render();
             var el = app.querySelector('[data-wish-input="' + catKey + '"]');
             if (el) el.focus();
             return;
           }
-          // 新增即儲存. With a draft photo, the photo is written to
-          // IndexedDB (and read-back verified) FIRST, then the item
-          // text is saved synchronously. Closing mid-write is safe:
-          // the draft photo itself was already persisted when picked,
-          // so reopening restores it and nothing is lost. On failure
-          // the item is not added and the draft is kept for retry.
-          function finish(photoId) {
-            wishListFor(stopId).push({
-              id: Date.now() + Math.floor(Math.random() * 1000),
-              cat: catKey, text: text, done: false, photoId: photoId || null
-            });
+          function finishMany(photoIds) {
+            var list = wishListFor(stopId);
+            var baseId = Date.now() * 100 + Math.floor(Math.random() * 90);
+            if (!photoIds.length) {
+              list.push({
+                id: baseId,
+                cat: catKey, text: text, done: false, photoId: null
+              });
+            } else {
+              photoIds.forEach(function (pid, idx) {
+                var itemText = text
+                  ? (photoIds.length > 1 ? (text + " (" + (idx + 1) + "/" + photoIds.length + ")").slice(0, 200) : text)
+                  : "";
+                list.push({
+                  id: baseId + idx,
+                  cat: catKey, text: itemText, done: false, photoId: pid
+                });
+              });
+            }
             var savedOk = save();
             ui.wishInputs[key] = "";
-            ui.wishDraftPhotos[key] = null;
-            ui.wishDraftPhotoIds[key] = null;
-            ui.wishDraftPersisted[key] = false;
+            ui.wishDraftList[key] = [];
             saveDrafts();
-            // No draft delete: the item now references the draft
-            // record itself (single copy in IndexedDB).
             ui.wishError = savedOk ? null
               : "文字儲存失敗：項目先顯示在畫面上，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
             ui.wishNotice = savedOk
-              ? (photoId ? "已加入清單並儲存（含照片，點照片可放大）。" : "已加入清單並儲存。")
+              ? (photoIds.length > 1
+                  ? "已加入 " + photoIds.length + " 筆清單項目並儲存（各附 1 張照片，點照片可放大）。"
+                  : photoIds.length === 1
+                    ? "已加入清單並儲存（含照片，點照片可放大）。"
+                    : "已加入清單並儲存。")
               : null;
             render();
             var next = app.querySelector('[data-wish-input="' + catKey + '"]');
@@ -7840,21 +7869,30 @@
             return savedOk;
           }
           guardSensitive(text, function () {
-            if (!draft) { finish(null); return; }
-            var photoId = ui.wishDraftPhotoIds[key] || wishPhotoNewId();
-            if (ui.wishDraftPersisted[key]) {
-              // Already written + read-back verified when picked:
-              // reference it directly, no second copy.
-              finish(photoId);
+            if (!drafts.length) { finishMany([]); return; }
+            var needWrite = drafts.some(function (d) { return !d.persisted; });
+            if (!needWrite) {
+              finishMany(drafts.map(function (d) { return d.id; }));
               return;
             }
             ui.wishPhotoBusy = true;
             ui.wishNotice = "照片儲存中…";
             ui.wishError = null;
             render();
-            wishPhotoPut(photoId, draft, stopId).then(function () {
+            var savedIds = [];
+            var chain = Promise.resolve();
+            drafts.forEach(function (d) {
+              chain = chain.then(function () {
+                if (d.persisted) { savedIds.push(d.id); return null; }
+                return wishPhotoPut(d.id, d.photo, stopId).then(function () {
+                  d.persisted = true;
+                  savedIds.push(d.id);
+                });
+              });
+            });
+            chain.then(function () {
               ui.wishPhotoBusy = false;
-              finish(photoId);
+              finishMany(savedIds);
             }).catch(function () {
               ui.wishPhotoBusy = false;
               ui.wishNotice = null;
@@ -7955,15 +7993,29 @@
             pickWishPhoto({ type: "draft", cat: btn.getAttribute("data-wish-draft-pick"), stopId: ui.openListId });
           });
         });
+        app.querySelectorAll("[data-wish-draft-remove-one]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var rmKey = wishKey(ui.openListId, btn.getAttribute("data-wish-draft-remove-one"));
+            var idx = Number(btn.getAttribute("data-draft-idx"));
+            var arr = ui.wishDraftList[rmKey] || [];
+            var removed = arr.splice(idx, 1)[0];
+            ui.wishDraftList[rmKey] = arr;
+            if (removed && removed.id && !referencedPhotoIds()[removed.id]) wishPhotoDelete(removed.id);
+            ui.wishNotice = arr.length ? ("已移除 1 張，還剩 " + arr.length + " 張已選照片。") : null;
+            render();
+          });
+        });
         app.querySelectorAll("[data-wish-draft-remove]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
             var rmKey = wishKey(ui.openListId, btn.getAttribute("data-wish-draft-remove"));
-            ui.wishDraftPhotos[rmKey] = null;
-            var rmId = ui.wishDraftPhotoIds[rmKey];
-            ui.wishDraftPhotoIds[rmKey] = null;
-            ui.wishDraftPersisted[rmKey] = false;
-            if (rmId && !referencedPhotoIds()[rmId]) wishPhotoDelete(rmId);
+            var arr = ui.wishDraftList[rmKey] || [];
+            ui.wishDraftList[rmKey] = [];
+            var refs = referencedPhotoIds();
+            arr.forEach(function (d) {
+              if (d && d.id && !refs[d.id]) wishPhotoDelete(d.id);
+            });
             ui.wishNotice = null;
             render();
           });

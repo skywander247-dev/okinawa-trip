@@ -892,3 +892,17 @@
       .leaflet-div-icon.ok-pin-icon { background: transparent; border: 0; }
       .leaflet-container { font-family: inherit; z-index: 1; }
       .photo-missing { display: none !important; }
+
+      /* Multi-photo draft preview grid in 我的清單 */
+      .wish-draft-grid { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+      .wish-draft-item { position: relative; display: inline-block; }
+      .wish-draft-item img { max-width: 7.25rem; max-height: 7.25rem; }
+      .wish-draft-x {
+        position: absolute; top: -0.45rem; right: -0.45rem;
+        width: 1.75rem; height: 1.75rem; min-height: 1.75rem; padding: 0;
+        border: 3px solid var(--ink); border-radius: 999px;
+        background: var(--c-red); color: #fff;
+        font-family: var(--font-round); font-size: 0.85rem; font-weight: 900; line-height: 1;
+        box-shadow: 2px 2.5px 0 var(--shadow);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
