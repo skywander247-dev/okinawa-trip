@@ -1,0 +1,8846 @@
+
+      "use strict";
+      var APP_VERSION = "v2.0";
+      var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2";
+      // External itinerary.json loader with offline localStorage cache fallback.
+      // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
+      (function boot() {
+        function renderBootError(msg) {
+          var el = document.getElementById("app");
+          if (!el) return;
+          el.innerHTML = '<main><section class="card"><h2>無法載入行程資料</h2>' +
+            '<p class="small dim" style="margin:0.5rem 0 0">' + msg + '</p>' +
+            '<div class="btnrow"><button type="button" class="btn primary" onclick="location.reload()">重新載入</button></div>' +
+            '</section></main>';
+        }
+        fetch("./itinerary.json", { cache: "no-cache", credentials: "same-origin" })
+          .then(function (res) {
+            var ct = (res.headers && res.headers.get("content-type")) || "";
+            if (!res.ok || res.redirected || (ct && ct.indexOf("json") < 0 && ct.indexOf("text/plain") < 0))
+              throw new Error("HTTP " + res.status);
+            return res.json();
+          })
+          .then(function (json) {
+            if (!json || !Array.isArray(json.stops)) throw new Error("itinerary.json 格式不正確");
+            try { window.localStorage.setItem(DATA_CACHE_KEY, JSON.stringify(json)); } catch (e) {}
+            return json;
+          })
+          .catch(function (err) {
+            try {
+              var cached = window.localStorage.getItem(DATA_CACHE_KEY);
+              if (cached) return JSON.parse(cached);
+            } catch (e) {}
+            throw err;
+          })
+          .then(function (DATA) {
+            runApp(DATA);
+          })
+          .catch(function (err) {
+            renderBootError("目前無法讀取 itinerary.json（" + ((err && err.message) || "離線或權限驗證中") +
+              "）。請確認網路連線，並確認以 HTTP/GitHub Pages 開啟（非直接雙擊本地檔案），再按重新載入。");
+          });
+      })();
+
+      function runApp(DATA) {
+      var STOPS = DATA.stops;
+      var PHOTOS = DATA.photos;
+
+      var DAYS = [
+        { day: "2027-04-12", label: "4/12 一", short: "第一天" },
+        { day: "2027-04-13", label: "4/13 二", short: "第二天" },
+        { day: "2027-04-14", label: "4/14 三", short: "第三天" },
+        { day: "2027-04-15", label: "4/15 四", short: "第四天" },
+        { day: "2027-04-16", label: "4/16 五", short: "第五天" },
+        { day: "2027-04-17", label: "4/17 六", short: "第六天" }
+      ];
+      var CATEGORIES = ["餐飲", "門票", "購物", "交通/油錢", "住宿", "其他"];
+      var WISH_CATS = [
+        { key: "do", label: "想做", hint: "例如：看守禮門、拍全景" },
+        { key: "eat", label: "想吃", hint: "例如：蝦蝦飯原味、蒜香各一份" },
+        { key: "buy", label: "想買・收集", hint: "例如：御朱印、限定紀念品" },
+        { key: "special", label: "特別事項", hint: "例如：其他想記的事" }
+      ];
+      var LS_KEY = "okinawa-github-v1";
+
+      // ---- sunrise/sunset (computed) & tides (JMA prediction, fetched 2026-12-14) ----
+      // Same data as the MVP version: nearest station per day — west coast
+      // uses 那覇站 (NH), south/east coast uses 沖縄站 (ZO, 南城市知念).
+      var SUN_TIDE = {
+        "2027-04-12": { loc: "本部町", lat: 26.65, lng: 127.89, station: "那覇站",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/NH.pdf",
+          high: [["09:51", 178], ["23:45", 148]], low: [["03:58", 88], ["16:58", 19]],
+          tip: "傍晚 16:58 乾潮（19cm，今天最低），礁岩與潮間帶會露出；本部町在西海岸，日落前後適合在海邊看夕陽，退潮後戲水注意礁岩濕滑、不要走太遠。" },
+        "2027-04-13": { loc: "古宇利島", lat: 26.694, lng: 128.021, station: "那覇站",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/NH.pdf",
+          high: [["10:44", 165]], low: [["04:52", 101], ["18:09", 32]],
+          tip: "上午 10:44 滿潮前後海水較深，適合海邊戲水；傍晚 18:09 乾潮接近日落，心形岩一帶礁岩露出好拍照，但地面濕滑、帶小孩請牽好，也留意漲潮時間不要被困在礁岩區。" },
+        "2027-04-14": { loc: "新原海灘（南城市）", lat: 26.146, lng: 127.777, station: "沖縄站（南城市知念）",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/ZO.pdf",
+          high: [["00:58", 144], ["11:37", 153]], low: [["05:57", 114], ["19:09", 42]],
+          tip: "今天上弦月、屬小潮前後，潮差較小。清晨乾潮 05:57 接近日出，新原海灘在東南岸，早起可看日出；傍晚 19:09 乾潮在日落後，海邊活動請在天黑前結束。" },
+        "2027-04-15": { loc: "伊計島", lat: 26.388, lng: 127.997, station: "沖縄站（南城市知念）",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/ZO.pdf",
+          high: [["02:33", 149], ["13:36", 150]], low: [["08:06", 108], ["20:36", 43]],
+          tip: "伊計島在東岸，日出適合在海邊看；中午 13:36 滿潮前後海水較深，是今天最適合下水戲水的時段。早上 08:06 乾潮時礁岩區水淺，注意腳下。" },
+        "2027-04-16": { loc: "那霸／喜屋武岬", lat: 26.085, lng: 127.663, station: "那覇站",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/NH.pdf",
+          high: [["04:04", 159], ["15:43", 159]], low: [["10:00", 85], ["22:15", 37]],
+          tip: "上午 10:00 乾潮，潮間帶與礁岩較明顯，適合觀察但不要攀爬濕滑礁岩；下午 15:43 滿潮後海水回升。喜屋武岬朝西南，日落時分景色佳，崖邊風大請注意安全。" },
+        "2027-04-17": { loc: "那霸／瀨長島", lat: 26.175, lng: 127.645, station: "那覇站",
+          stationUrl: "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/pdf_hilo/2027/NH.pdf",
+          high: [["04:49", 172], ["16:50", 173]], low: [["10:55", 63], ["23:07", 35]],
+          tip: "上午 10:55 乾潮，瀨長島海邊礁岩與沙灘露出較多，散步拍照可以，戲水水深較淺；下午要還車搭機，海邊活動請預留交通時間，不要太晚離開。" }
+      };
+
+      // SunCalc-style solar calculation (standard astronomical formulas), JST display
+      var SUN = (function () {
+        var PI = Math.PI, sin = Math.sin, cos = Math.cos, asin = Math.asin, acos = Math.acos, rad = PI / 180;
+        var dayMs = 864e5, J1970 = 2440588, J2000 = 2451545, e = rad * 23.4397;
+        function toDays(date) { return date.valueOf() / dayMs - 0.5 + J1970 - J2000; }
+        function fromJulian(j) { return new Date((j + 0.5 - J1970) * dayMs); }
+        function declination(l) { return asin(sin(e) * sin(l)); }
+        function solarMeanAnomaly(d) { return rad * (357.5291 + 0.98560028 * d); }
+        function eclipticLongitude(M) {
+          var C = rad * (1.9148 * sin(M) + 0.02 * sin(2 * M) + 0.0003 * sin(3 * M));
+          return M + C + rad * 102.9372 + PI;
+        }
+        function approxTransit(Ht, lw, n) { return 0.0009 + (Ht + lw) / (2 * PI) + n; }
+        function solarTransitJ(ds, M, L) { return J2000 + ds + 0.0053 * sin(M) - 0.0069 * sin(2 * L); }
+        function getSetJ(h, lw, phi, dec, n, M, L) {
+          var w = acos((sin(h) - sin(phi) * sin(dec)) / (cos(phi) * cos(dec)));
+          return solarTransitJ(approxTransit(w, lw, n), M, L);
+        }
+        var angles = [[-0.833, "sunrise", "sunset"], [-6, "dawn", "dusk"], [6, "goldenHourEnd", "goldenHour"]];
+        return function (dayStr, lat, lng) {
+          var p = dayStr.split("-");
+          var date = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 3, 0)); // noon JST
+          var lw = rad * -lng, phi = rad * lat, d = toDays(date);
+          var n = Math.round(d - 0.0009 - lw / (2 * PI));
+          var ds = approxTransit(0, lw, n);
+          var M = solarMeanAnomaly(ds), L = eclipticLongitude(M), dec = declination(L);
+          var Jnoon = solarTransitJ(ds, M, L), result = {};
+          angles.forEach(function (t) {
+            var Jset = getSetJ(t[0] * rad, lw, phi, dec, n, M, L);
+            result[t[1]] = fromJulian(Jnoon - (Jset - Jnoon));
+            result[t[2]] = fromJulian(Jset);
+          });
+          return result;
+        };
+      })();
+      function jstTime(date) {
+        return new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false
+        }).format(date);
+      }
+      function renderSunTide(day) {
+        var info = SUN_TIDE[day];
+        if (!info) return "";
+        var t = SUN(day, info.lat, info.lng);
+        function tideRows(list, label) {
+          return list.map(function (x) {
+            return '<div class="sun-row"><span>' + label + '</span><span><span class="t mono">' + x[0] +
+              '</span> <span class="cm">' + x[1] + "cm</span></span></div>";
+          }).join("");
+        }
+        // Collapsed by default like the other explanation blocks: the
+        // summary row keeps sunrise/sunset and the day's lowest low tide
+        // glanceable; the full table opens on tap. Open state is shared
+        // across days/tabs via ui.helpOpen (see helpDetails).
+        var lowestLow = info.low.reduce(function (a, b) { return b[1] < a[1] ? b : a; }, info.low[0]);
+        var html = '<section class="card sun-card" aria-label="日出日落與潮汐">';
+        html += '<details class="help-details sun-details" data-help-key="sun-tide-card"' +
+          (ui.helpOpen["sun-tide-card"] ? " open" : "") + "><summary><h2>日出日落・潮汐</h2>" +
+          '<span class="sun-summary-meta">日出 <span class="mono">' + jstTime(t.sunrise) +
+          '</span>・日落 <span class="mono">' + jstTime(t.sunset) + "</span>" +
+          (lowestLow ? '・最低乾潮 <span class="mono">' + lowestLow[0] + "</span>" : "") +
+          "</span></summary>";
+        html += '<p class="sun-loc">以' + esc(info.loc) + "為準（日本時間）；潮汐測站：" + esc(info.station) + "</p>";
+        html += '<div class="sun-grid"><div class="sun-col"><h3>太陽</h3>';
+        html += '<div class="sun-row"><span>曙光（天亮）</span><span class="t mono">' + jstTime(t.dawn) + "</span></div>";
+        html += '<div class="sun-row"><span>日出</span><span class="t mono">' + jstTime(t.sunrise) + "</span></div>";
+        html += '<div class="sun-row"><span>上午黃金時刻至</span><span class="t mono">' + jstTime(t.goldenHourEnd) + "</span></div>";
+        html += '<div class="sun-row"><span>傍晚黃金時刻起</span><span class="t mono">' + jstTime(t.goldenHour) + "</span></div>";
+        html += '<div class="sun-row"><span>日落</span><span class="t mono">' + jstTime(t.sunset) + "</span></div>";
+        html += '<div class="sun-row"><span>暮光（天黑）</span><span class="t mono">' + jstTime(t.dusk) + "</span></div>";
+        html += '</div><div class="sun-col"><h3>潮汐（' + esc(info.station) + '）</h3>';
+        html += tideRows(info.high, "滿潮") + tideRows(info.low, "乾潮");
+        html += "</div></div>";
+        html += '<p class="sun-tip">' + esc(info.tip) + "</p>";
+        html += helpDetails("sun-tide-src", "潮汐資料來源與注意事項",
+          '<p>潮高為潮位表基準面起算；各海灘時間略有差異。海邊活動請看現場旗幟與救生員指示。</p>' +
+          '<p>日出日落依當日地點座標計算；潮汐為日本氣象廳推算潮位預測值（西海岸用那覇站、南部／東海岸用沖縄站，2026/12/14 查詢），實際受天氣與氣壓影響，<strong>出發前請再確認</strong>。' +
+          '<a href="' + esc(info.stationUrl) + '" target="_blank" rel="noopener noreferrer">氣象廳潮位表（' + esc(info.station) + '）</a></p>');
+        html += "</details></section>";
+        return html;
+      }
+
+      // ---- derived stop fields ----
+      var sortCounter = {};
+      STOPS.forEach(function (s, i) {
+        // s.id is a permanent string code from DATA (e.g. "d2-kouri-tower"):
+        // user data keys off it, so inserting/removing stops or retitling
+        // a stop can never shift records onto a neighbouring stop.
+        s.seq = i;
+        s.sort = sortCounter[s.day] || 0;
+        sortCounter[s.day] = s.sort + 1;
+        s.startMin = toMin(s.start);
+        s.endMin = s.end ? toMin(s.end) : null;
+        s.deadlineMin = s.deadline ? toMin(s.deadline) : null;
+        s.mapcode = s.mapcode || "";
+        s.mapcodeNote = s.mapcodeNote || "";
+        s.tel = s.tel || "";
+        s.parkMapcode = s.parkMapcode || "";
+        s.notes = s.notes || "";
+        s.travelMin = (s.travel != null ? s.travel : null);
+        s.fixed = !!s.fixed;
+        // Same two constraint kinds as the MVP version: fixed (glass
+        // boat, return flight — cannot leave early, never moves) and
+        // deadline （期限型： airport arrival, car pickup/return,
+        // checkouts — moves with the chain, warns when projected late,
+        // leaving early never prompts).
+        s.deadlineKind = s.deadlineKind || null;
+        s.deadlineStop = !s.fixed && s.deadlineMin != null;
+        s.anchored = s.fixed;
+        s.bufferAfterMin = s.bufferAfter || 0;
+        s.isLodging = !!s.lodging;
+        s.telNote = s.telNote || "";
+        s.lat = (s.lat != null ? s.lat : null);
+        s.lng = (s.lng != null ? s.lng : null);
+        s.navQuery = s.navQuery || s.nav || s.title;
+        s.parkNavQuery = s.parkNavQuery || "";
+        s.radius = (s.radius != null ? s.radius : null);
+        s.funpass = s.funpass || "";
+      });
+      // Frozen pre-v2 order: old builds keyed user data by array index
+      // (0..47). Migration maps those numeric keys to the stable ids.
+      var LEGACY_STOP_IDS = [
+        "d1-naha-airport-arrival",
+        "d1-airport-lunch",
+        "d1-ots-shuttle",
+        "d1-ots-pickup",
+        "d1-big-express",
+        "d1-marine-piazza",
+        "d2-breakfast-checkout",
+        "d2-heart-rock",
+        "d2-kouri-tower",
+        "d2-kouri-shrimp",
+        "d2-parlor-tokaibara",
+        "d2-kouri-plaza",
+        "d2-nago-pineapple",
+        "d2-tokyu-checkin",
+        "d2-dinner-donki",
+        "d3-breakfast",
+        "d3-gokoku-shrine",
+        "d3-okinogu-shrine",
+        "d3-okinawa-world",
+        "d3-mibaru-glassboat",
+        "d3-oujima-ryugujin",
+        "d3-oujima-beach",
+        "d3-tokyu-return",
+        "d3-dinner-donki",
+        "d4-breakfast",
+        "d4-obaru-beach",
+        "d4-ikei-shop",
+        "d4-shell-cafe",
+        "d4-nuchimasu",
+        "d4-aeon-rycom",
+        "d4-tokyu-return",
+        "d4-dinner-donki",
+        "d5-breakfast",
+        "d5-shuri-castle",
+        "d5-daruma-temple",
+        "d5-umi-budo",
+        "d5-kyan-cape",
+        "d5-glass-village",
+        "d5-himeyuri",
+        "d5-tokyu-return",
+        "d5-dinner-kokusai",
+        "d6-breakfast",
+        "d6-kokusai-dori",
+        "d6-tokyu-checkout",
+        "d6-umikaji-terrace",
+        "d6-ots-return",
+        "d6-naha-airport",
+        "d6-flight-home"
+      ];
+      // Pre-alignment share builds used four different stop codes; map
+      // them onto the MVP codes so existing on-device records and old
+      // backups keep pointing at the same stops.
+      var OLD_SHARE_STOP_IDS = {
+        "d1-naha-arrival": "d1-naha-airport-arrival",
+        "d3-okinomiya": "d3-okinogu-shrine",
+        "d4-shell-cafe-lunch": "d4-shell-cafe",
+        "d6-umikaji-lunch": "d6-umikaji-terrace"
+      };
+      function legacyStopId(key) {
+        if (key == null || key === "") return null;
+        if (typeof key === "string" && OLD_SHARE_STOP_IDS[key]) return OLD_SHARE_STOP_IDS[key];
+        if (typeof key === "string" && STOPS.some(function (s) { return s.id === key; })) return key;
+        var n = Number(key);
+        if (Number.isInteger(n) && n >= 0 && n < LEGACY_STOP_IDS.length &&
+            String(n) === String(key).trim()) return LEGACY_STOP_IDS[n];
+        return null;
+      }
+      function deadlineBadge(s) {
+        if (s.deadlineMin == null) return null;
+        if (s.fixed) return fmt(s.deadlineMin) + " 集合";
+        return "期限 " + fmt(s.deadlineMin) + " 前" + (s.deadlineKind === "depart" ? "離開" : "抵達");
+      }
+      function stopTimeTag(s) {
+        return s.fixed ? "（不可提早離開）" : s.deadlineStop ? "（" + deadlineBadge(s) + "）" : "";
+      }
+      function stopById(id) {
+        return STOPS.filter(function (s) { return s.id === id; })[0] || null;
+      }
+      // Migrate a persisted store object (localStorage or imported backup)
+      // from numeric stop keys to stable string ids. Idempotent.
+      function migrateStoreData(obj) {
+        if (!obj || typeof obj !== "object") return obj;
+        var changed = false;
+        function remapKeys(map, merge) {
+          if (!map || typeof map !== "object" || Array.isArray(map)) return map;
+          var out = {};
+          Object.keys(map).forEach(function (k) {
+            var nk = legacyStopId(k) || k;
+            if (nk !== k) changed = true;
+            if (out[nk] != null && merge) out[nk] = merge(out[nk], map[k]);
+            else if (out[nk] == null) out[nk] = map[k];
+          });
+          return out;
+        }
+        if (Array.isArray(obj.expenses)) obj.expenses.forEach(function (e) {
+          if (e && e.stopId != null) {
+            var nid = legacyStopId(e.stopId);
+            if (nid !== e.stopId) { e.stopId = nid; changed = true; }
+          }
+        });
+        obj.wishlist = remapKeys(obj.wishlist, function (a, b) {
+          return (Array.isArray(a) ? a : []).concat(Array.isArray(b) ? b : []);
+        });
+        obj.geoVisits = remapKeys(obj.geoVisits, function (a, b) {
+          var keep = (b && b.departedAt) ? b : a;
+          if (keep && !keep.arrivedAt && ((a && a.arrivedAt) || (b && b.arrivedAt)))
+            keep.arrivedAt = (a && a.arrivedAt) || (b && b.arrivedAt);
+          return keep;
+        });
+        if (Array.isArray(obj.myPhotos)) obj.myPhotos.forEach(function (p) {
+          if (p && p.stopId != null) {
+            var mid = legacyStopId(p.stopId);
+            if (mid !== p.stopId) { p.stopId = mid; changed = true; }
+          }
+        });
+        obj.geoRadius = remapKeys(obj.geoRadius, null);
+        obj.skipped = remapKeys(obj.skipped, null);
+        if (obj.geoTrack && obj.geoTrack.stopId != null) {
+          var tid = legacyStopId(obj.geoTrack.stopId);
+          if (tid !== obj.geoTrack.stopId) { obj.geoTrack.stopId = tid; changed = true; }
+          if (!tid) obj.geoTrack = null;
+        }
+        if (Array.isArray(obj.geoPrompts)) obj.geoPrompts.forEach(function (p) {
+          if (!p) return;
+          if (p.stopId != null) { var pid = legacyStopId(p.stopId); if (pid !== p.stopId) { p.stopId = pid; changed = true; } }
+          if (p.laterStopId != null) { var lid = legacyStopId(p.laterStopId); if (lid !== p.laterStopId) { p.laterStopId = lid; changed = true; } }
+        });
+        if (obj.delays && typeof obj.delays === "object") {
+          Object.keys(obj.delays).forEach(function (day) {
+            var d = obj.delays[day];
+            if (d && !d.anchorId && d.fromSort != null) {
+              var dayList = STOPS.filter(function (s) { return s.day === day; });
+              var anchor = dayList[d.fromSort];
+              if (anchor) { d.anchorId = anchor.id; changed = true; }
+            }
+          });
+        }
+        if (obj.schemaVersion !== 2) { obj.schemaVersion = 2; changed = true; }
+        obj._migrated = changed;
+        return obj;
+      }
+
+
+      // Normalise persisted/imported state so a corrupt or hand-edited
+      // backup cannot break rendering, totals, or item controls (string
+      // ids, string amounts, unknown stops/categories, bad timestamps).
+      function sanitizeStoreData(obj) {
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+        var usedIds = {};
+        function cleanId(id, i) {
+          var n = Number(id);
+          if (!Number.isFinite(n) || n <= 0 || usedIds[n]) n = 1700000000000 + i * 1000 + Math.floor(Math.random() * 999);
+          while (usedIds[n]) n++;
+          usedIds[n] = true;
+          return n;
+        }
+        function cleanRate(r) {
+          if (!r || typeof r !== "object" || !(Number(r.rate) > 0) || Number(r.rate) > 10) return null;
+          var src = ["frankfurter", "erapi", "currencyapi", "backup"].indexOf(r.source) >= 0 ? r.source : null;
+          return { rate: Number(r.rate), date: typeof r.date === "string" ? r.date.slice(0, 10) : "", source: src };
+        }
+        obj.rate = cleanRate(obj.rate);
+        obj.manualRate = cleanRate(obj.manualRate);
+        obj.expenses = (Array.isArray(obj.expenses) ? obj.expenses : []).filter(function (e) {
+          return e && typeof e === "object" && DAYS.some(function (d) { return d.day === e.day; }) &&
+            Number(e.amountJpy) > 0 && Number(e.amountJpy) <= 10000000;
+        }).map(function (e, i) {
+          var stop = e.stopId ? stopById(legacyStopId(e.stopId) || e.stopId) : null;
+          return {
+            id: cleanId(e.id, i), day: e.day,
+            stopId: stop && stop.day === e.day ? stop.id : null,
+            amountJpy: Math.round(Number(e.amountJpy)),
+            category: CATEGORIES.indexOf(e.category) >= 0 ? e.category : "其他",
+            payment: e.payment === "刷卡" ? "刷卡" : "現金",
+            taxMode: e.taxMode === "excl" ? "excl" : "incl",
+            rateJpyToTwd: Number(e.rateJpyToTwd) > 0 && Number(e.rateJpyToTwd) <= 10 ? Number(e.rateJpyToTwd) : null,
+            note: typeof e.note === "string" ? e.note.slice(0, 500) : ""
+          };
+        });
+        var wish = {};
+        if (obj.wishlist && typeof obj.wishlist === "object" && !Array.isArray(obj.wishlist)) {
+          Object.keys(obj.wishlist).forEach(function (sid) {
+            var stop = stopById(legacyStopId(sid) || sid);
+            if (!stop || !Array.isArray(obj.wishlist[sid])) return;
+            wish[stop.id] = obj.wishlist[sid].filter(function (w) { return w && typeof w === "object"; })
+              .map(function (w, i) {
+                return {
+                  id: cleanId(w.id, 100000 + i),
+                  cat: WISH_CATS.some(function (c) { return c.key === w.cat; }) ? w.cat : "special",
+                  text: typeof w.text === "string" ? w.text.slice(0, 200) : "",
+                  done: !!w.done,
+                  photoId: typeof w.photoId === "string" && w.photoId ? w.photoId : null
+                };
+              }).filter(function (w) { return w.text || w.photoId; });
+          });
+        }
+        obj.wishlist = wish;
+        var delays = {};
+        if (obj.delays && typeof obj.delays === "object" && !Array.isArray(obj.delays)) {
+          DAYS.forEach(function (d) {
+            var rec = obj.delays[d.day];
+            if (!rec || typeof rec !== "object" || !Number.isFinite(Number(rec.offsetMin))) return;
+            var anchor = rec.anchorId ? stopById(rec.anchorId) : null;
+            if (anchor && anchor.day !== d.day) anchor = null;
+            delays[d.day] = {
+              fromSort: anchor ? anchor.sort : Math.max(0, Math.min(dayStops(d.day).length - 1, Math.round(Number(rec.fromSort) || 0))),
+              anchorId: anchor ? anchor.id : null,
+              offsetMin: Math.max(-180, Math.min(600, Math.round(Number(rec.offsetMin))))
+            };
+          });
+        }
+        obj.delays = delays;
+        var visits = {};
+        if (obj.geoVisits && typeof obj.geoVisits === "object" && !Array.isArray(obj.geoVisits)) {
+          Object.keys(obj.geoVisits).forEach(function (sid) {
+            var stop = stopById(legacyStopId(sid) || sid);
+            var v = obj.geoVisits[sid];
+            if (!stop || !v || typeof v !== "object") return;
+            function ts(x) { return Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : null; }
+            var out = { arrivedAt: ts(v.arrivedAt), departedAt: ts(v.departedAt),
+              firstSeenAt: ts(v.firstSeenAt), lastInsideAt: ts(v.lastInsideAt),
+              source: typeof v.source === "string" ? v.source : "auto",
+              arrivedSource: typeof v.arrivedSource === "string" ? v.arrivedSource : null,
+              departedSource: typeof v.departedSource === "string" ? v.departedSource : null };
+            if (out.arrivedAt || out.departedAt) visits[stop.id] = out;
+          });
+        }
+        obj.geoVisits = visits;
+        var radius = {};
+        if (obj.geoRadius && typeof obj.geoRadius === "object" && !Array.isArray(obj.geoRadius)) {
+          Object.keys(obj.geoRadius).forEach(function (sid) {
+            var stop = stopById(legacyStopId(sid) || sid);
+            var val = Math.round(Number(obj.geoRadius[sid]));
+            if (stop && val >= 50 && val <= 1000) radius[stop.id] = val;
+          });
+        }
+        obj.geoRadius = radius;
+        var skipped = {};
+        if (obj.skipped && typeof obj.skipped === "object" && !Array.isArray(obj.skipped)) {
+          Object.keys(obj.skipped).forEach(function (sid) {
+            var stop = stopById(legacyStopId(sid) || sid);
+            if (stop && !stop.anchored && obj.skipped[sid]) skipped[stop.id] = true;
+          });
+        }
+        obj.skipped = skipped;
+        if (!obj.geoTrack || typeof obj.geoTrack !== "object" || !stopById(obj.geoTrack.stopId) ||
+            ["candidate", "inside", "exiting"].indexOf(obj.geoTrack.phase) < 0)
+          obj.geoTrack = null;
+        obj.geoPrompts = (Array.isArray(obj.geoPrompts) ? obj.geoPrompts : []).filter(function (pr) {
+          return pr && typeof pr === "object" && stopById(pr.stopId);
+        });
+        obj.geoEnabled = !!obj.geoEnabled;
+        return obj;
+      }
+
+      function toMin(t) { var p = t.split(":"); return Number(p[0]) * 60 + Number(p[1]); }
+      function fmt(min) {
+        var m = ((min % 1440) + 1440) % 1440;
+        return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+      }
+      function jpy(n) { return "¥" + n.toLocaleString("ja-JP"); }
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+      // Hero title as per-character crayon letters (anime title style);
+      // the plain title stays in aria-label for screen readers.
+      function heroTitle(text) {
+        var t = String(text == null ? "" : text);
+        var chars = Array.from(t).map(function (ch, i) {
+          if (ch === " ") return " ";
+          return '<span class="cr cr' + (i % 6) + '">' + esc(ch) + "</span>";
+        }).join("");
+        return '<h1 aria-label="' + esc(t) + '"><span aria-hidden="true">' + chars + "</span></h1>";
+      }
+      function navUrl(stop) {
+        // Prefer the parking entrance / official Japanese place name:
+        // raw centre coordinates in Okinawa often route to a pedestrian
+        // path, a back gate, or a side entrance with no parking, and
+        // hide opening hours / busyness in Google Maps.
+        var query = stop.parkNavQuery || stop.navQuery || stop.title;
+        var dest = query ? encodeURIComponent(query)
+          : (stop.lat != null && stop.lng != null ? stop.lat + "," + stop.lng : encodeURIComponent(stop.title));
+        return "https://www.google.com/maps/dir/?api=1&destination=" + dest + "&travelmode=driving";
+      }
+      function navTargetLabel(stop) {
+        return "Google 導航到此站";
+      }
+
+      // ---- persisted state (this device only) ----
+      // Persistence audit 2026-12-16 (wife: closing the app lost text +
+      // photos). Root causes fixed here and below:
+      //  1. save() latched OFF forever after any single failure
+      //     (storageOk=false -> every later save silently skipped).
+      //     The usual trigger was quota: the photo-backup key alone was
+      //     allowed 2.6M chars (~5.2MB as UTF-16), over iOS Safari's
+      //     ~5MB localStorage quota, so adding a photo filled storage,
+      //     the text save threw, and everything after that in the
+      //     session was silently never written.
+      //  2. No read-back verification and no visible saved/failed state
+      //     at the point of action, so failure looked like success.
+      //  3. Typed-but-not-added drafts (checklist text, picked draft
+      //     photo, expense amount/note) lived in memory only.
+      //  4. Checklist add wrote the photo (async) BEFORE the item text,
+      //     so closing mid-write lost both.
+      // Fix: write-through synchronous save with read-back verify on
+      // every mutation, persisted drafts, a visible 已儲存 HH:MM /
+      // 儲存失敗 status, and flush-on-hide. A separate 儲存 button was
+      // rejected: 新增即儲存 + visible status removes the extra step
+      // users can forget.
+      // Storage split (2026-12-16, user-approved): TEXT stays in
+      // localStorage (small, synchronous); PHOTOS live only as Blobs
+      // in IndexedDB (large quota). The old localStorage photo-backup
+      // copy is migrated into IndexedDB on first open, then deleted,
+      // so photos can never crowd out text again. The exported JSON
+      // backup is the insurance copy, not a second live store.
+      var PHOTO_BACKUP_KEY = "okinawa-github-photo-backup-v1"; // legacy, migrated then removed
+      var STORAGE_META_KEY = "okinawa-github-storage-meta-v1"; // tiny metadata only
+      var DRAFT_KEY = "okinawa-github-drafts-v1";
+      var store = {
+        schemaVersion: 2, _rev: 0, _savedAt: 0,
+        delays: {}, expenses: [], rate: null, manualRate: null, wishlist: {},
+        geoEnabled: false, geoVisits: {}, geoTrack: null, geoPrompts: [], geoRadius: {},
+        skipped: {}, myPhotos: []
+      };
+      var storageOk = true;      // result of the most recent save attempt
+      var saveState = { at: null, failed: false, loadedExisting: false };
+      var loadRaw = null, loadReadFailed = false;
+      try { loadRaw = window.localStorage.getItem(LS_KEY); }
+      catch (e) { loadReadFailed = true; storageOk = false; }
+      if (loadRaw) {
+        try {
+          var parsed = JSON.parse(loadRaw);
+          if (parsed && typeof parsed === "object") {
+            migrateStoreData(parsed);
+            sanitizeStoreData(parsed);
+            store = Object.assign(store, parsed);
+            delete store._migrated;
+            saveState.loadedExisting = true;
+          } else { throw new Error("bad store shape"); }
+        } catch (e) {
+          // Corrupt payload: quarantine the original bytes under a
+          // side key (never overwrite them with the empty seed), then
+          // start clean so new entries can still be saved.
+          try {
+            window.localStorage.setItem(LS_KEY + "-corrupt-" + Date.now(),
+              loadRaw.slice(0, 400000));
+          } catch (e2) {}
+          saveState.failed = true;
+        }
+      }
+      if (!store.wishlist || typeof store.wishlist !== "object" || Array.isArray(store.wishlist))
+        store.wishlist = {};
+      if (!store.geoVisits || typeof store.geoVisits !== "object" || Array.isArray(store.geoVisits))
+        store.geoVisits = {};
+      if (!store.geoRadius || typeof store.geoRadius !== "object" || Array.isArray(store.geoRadius))
+        store.geoRadius = {};
+      if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
+      if (!store.skipped || typeof store.skipped !== "object" || Array.isArray(store.skipped))
+        store.skipped = {};
+      if (!Array.isArray(store.expenses)) store.expenses = [];
+      if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
+      store.myPhotos = store.myPhotos.filter(function (p) {
+        return p && typeof p === "object" && p.photoId && stopById(p.stopId);
+      });
+      if (!store.delays || typeof store.delays !== "object" || Array.isArray(store.delays))
+        store.delays = {};
+      if (store.geoTrack && (typeof store.geoTrack !== "object" || store.geoTrack.stopId == null))
+        store.geoTrack = null;
+      store.geoEnabled = !!store.geoEnabled;
+      // Text data always wins: if a store write hits quota while a
+      // legacy photo-backup key still exists (pre-migration), drop its
+      // oldest entries and retry instead of losing the text. After
+      // migration the key is gone and this is a no-op.
+      function shrinkPhotoBackupsForText() {
+        try {
+          var rawB = window.localStorage.getItem(PHOTO_BACKUP_KEY);
+          if (!rawB) return false;
+          var map = JSON.parse(rawB);
+          if (!map || typeof map !== "object") {
+            window.localStorage.removeItem(PHOTO_BACKUP_KEY);
+            return true;
+          }
+          var ids = Object.keys(map).sort(function (a, b) {
+            return ((map[a] && map[a].savedAt) || 0) - ((map[b] && map[b].savedAt) || 0);
+          });
+          if (!ids.length) return false;
+          // Drop the oldest half (at least one) per retry round.
+          ids.slice(0, Math.max(1, Math.ceil(ids.length / 2)))
+            .forEach(function (id) { delete map[id]; });
+          if (Object.keys(map).length)
+            window.localStorage.setItem(PHOTO_BACKUP_KEY, JSON.stringify(map));
+          else window.localStorage.removeItem(PHOTO_BACKUP_KEY);
+          return true;
+        } catch (e) {
+          try { window.localStorage.removeItem(PHOTO_BACKUP_KEY); return true; }
+          catch (e2) { return false; }
+        }
+      }
+      // ---- first-party storage (GitHub Pages) ----
+      // This page is served from its own origin (github.io), not inside
+      // a cross-origin iframe, so localStorage / IndexedDB are ordinary
+      // first-party storage: they survive a full close and are only
+      // removed when the user clears Safari website data. The share
+      // version needed triple mirrors + a persistence probe because
+      // Safari treated its iframe storage as ephemeral and purged it
+      // on close (2026-12-16 field tests); that workaround is removed
+      // here on purpose -- extra copies only add quota pressure.
+      // What stays from those lessons: write-through save with
+      // read-back verification, photos as single IndexedDB Blobs
+      // (never in localStorage, never duplicated), persisted drafts,
+      // a visible saved/failed status, and the ZIP backup as the
+      // copy that lives outside browser storage.
+      function userDataCount(s) {
+        if (!s || typeof s !== "object") return 0;
+        var n = 0;
+        if (Array.isArray(s.expenses)) n += s.expenses.length;
+        if (Array.isArray(s.myPhotos)) n += s.myPhotos.length;
+        if (s.wishlist && typeof s.wishlist === "object")
+          Object.keys(s.wishlist).forEach(function (k) {
+            if (Array.isArray(s.wishlist[k])) n += s.wishlist[k].length;
+          });
+        if (s.geoVisits && typeof s.geoVisits === "object")
+          n += Object.keys(s.geoVisits).length;
+        if (s.delays && typeof s.delays === "object")
+          n += Object.keys(s.delays).length;
+        return n;
+      }
+      var bootDiag = {
+        lsHadStore: !!loadRaw,
+        lsUserData: userDataCount(store),
+        standalone: false
+      };
+      try {
+        bootDiag.standalone = !!(window.navigator.standalone ||
+          (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches));
+      } catch (e) {}
+      // Write-through, synchronous, read-back verified. Returns true only
+      // when the bytes on disk match. Never latches off: every mutation
+      // retries, so a transient quota/private-mode failure cannot
+      // silently swallow the rest of the session.
+      function save() {
+        clearSchedCache();
+        store._rev = ((typeof store._rev === "number" && store._rev > 0)
+          ? store._rev : 0) + 1;
+        store._savedAt = Date.now();
+        var payload;
+        try { payload = JSON.stringify(store); }
+        catch (e) { storageOk = false; saveState.failed = true; return false; }
+        for (var attempt = 0; attempt < 6; attempt++) {
+          try {
+            window.localStorage.setItem(LS_KEY, payload);
+            if (window.localStorage.getItem(LS_KEY) === payload) {
+              storageOk = true;
+              saveState.failed = false;
+              saveState.at = Date.now();
+              return true;
+            }
+            throw new Error("read-back mismatch");
+          } catch (e) {
+            if (!shrinkPhotoBackupsForText()) break;
+          }
+        }
+        storageOk = false;
+        saveState.failed = true;
+        return false;
+      }
+      function saveStatusHtml() {
+        if (saveState.failed)
+          return '<p class="save-status bad" role="alert">⚠ 儲存失敗：這支手機目前存不進去（空間不足或瀏覽器限制），關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。</p>';
+        if (saveState.at) {
+          var d = new Date(saveState.at);
+          var hh = String(d.getHours()).padStart(2, "0");
+          var mm = String(d.getMinutes()).padStart(2, "0");
+          return '<p class="save-status" role="status">✓ 已儲存 ' + hh + ":" + mm +
+            '（存在這支手機，按「新增」即自動儲存，不需再按儲存）</p>';
+        }
+        return '<p class="save-status" role="status">' +
+          (saveState.loadedExisting
+            ? "✓ 已載入這支手機先前儲存的資料；新增後會自動儲存並顯示時間。"
+            : "新增後會自動儲存到這支手機，並在此顯示儲存時間。") + "</p>";
+      }
+
+      // ---- ui state ----
+      var todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+      var ui = {
+        tab: "now",
+        day: DAYS.some(function (d) { return d.day === todayStr; }) ? todayStr : "2027-04-12",
+        copied: null,
+        expandedPhotos: {},
+        mapFailed: false,
+        mapSelectedId: null,
+        rateError: null,
+        rateRefreshing: false,
+        moneyError: null,
+        taxFreeOpen: false,
+        // Whether the amount being entered is tax-inclusive or not. This is
+        // a property of the expense itself (saved with it), independent of
+        // whether the tax-free panel below is open.
+        taxFreeMode: "incl",
+        taxFreeNotice: null,
+        // Provenance of the last apply-conversion {fromAmount, fromMode,
+        // toAmount, toMode}. While the field still holds the converted
+        // figure, toggling back restores the original amount instead of
+        // relabelling the converted one, so conversions can never compound
+        // (e.g. 1000 excl -> 1100 incl -> relabel excl -> 1210 incl).
+        taxConversion: null,
+        manualInput: "",
+        expAmount: "",
+        expCategory: "餐飲",
+        expStopId: "",
+        expNote: "",
+        zoom: null,
+        phrase: null,
+        openDelaySort: null,
+        openListId: null,
+        wishInputs: {}, // keyed by stopId|category so drafts never leak across stops
+        wishDraftPhotos: {},
+        wishDraftPhotoIds: {},   // wishKey -> unique draft photo id in IndexedDB
+        wishDraftPersisted: {},  // wishKey -> draft write verified in IndexedDB
+        wishNotice: null,
+        wishError: null,
+        wishPhotoBusy: false,
+        editingWish: null,
+        wheelMin: 0,
+        clockHour: 0,
+        clockMin: 0,
+        exportMsg: null,
+        pendingExport: null, // generated backup file awaiting share/download handoff
+        backupText: null, // complete backup JSON as copyable text (share-blocked fallback)
+        importPasteText: "", // pasted backup text awaiting restore preview
+        exportBusy: false,
+        storageMsg: null,
+        backupReminderDismissed: false,
+        geoError: null,
+        geoNotice: null,
+        geoLastFix: null,
+        geoExpectedId: null,
+        geoExpectedDist: null,
+        geoIgnoredAcc: null,
+        openVisitEditId: null,
+        visitEdit: { arrived: "", departed: "" },
+        visitError: null,
+        geoPromptKey: null,
+        geoPromptHour: 0,
+        geoPromptMin: 0,
+        pendingEarlyVisit: null,
+        expPayment: "現金",
+        editingExpenseId: null,
+        reviewMode: "mixed",
+        reviewDay: "all",
+        reviewSeconds: 3,
+        reviewIndex: 0,
+        reviewPlaying: false,
+        videoExporting: null,
+        videoMsg: null,
+        videoError: null,
+        myPhotoCaptions: {},
+        myPhotoExpanded: null,
+        myPhotoConfirmDelete: null,
+        myPhotoBusy: false,
+        myPhotoMsg: {},
+        visitConfirmId: null,
+        importMsg: null,
+        pendingImport: null,
+        simEnabled: false,
+        simStartedAtReal: null,
+        simAtMs: Date.parse("2027-04-14T14:35:00+09:00"),
+        simInput: "2027-04-14T14:35",
+        simVisits: {},
+        simDelays: {},
+        simSkipped: {},
+        simNotice: null,
+        resetNotice: null,
+        resetConfirmFull: false,
+        resetConfirmTrip: false,
+        resetStep: 1,
+        sensitiveWarn: null,
+        helpOpen: {}
+      };
+      // Collapsed explanation block (native <details>): long how-it-works /
+      // privacy / storage notes stay one tap away instead of filling the
+      // page. Open state survives re-renders via ui.helpOpen.
+      function helpDetails(key, title, bodyHtml, cls) {
+        return '<details class="help-details' + (cls ? " " + cls : "") +
+          '" data-help-key="' + key + '"' + (ui.helpOpen[key] ? " open" : "") +
+          '><summary>' + esc(title) + '</summary><div class="help-body">' +
+          bodyHtml + "</div></details>";
+      }
+      // ---- persisted drafts ----
+      // Typed-but-not-added text (checklist inputs, expense amount/note)
+      // is written to localStorage on every keystroke and restored on
+      // reopen, so closing the app mid-typing no longer looks like
+      // data loss. Draft photos persist via the photo stores under
+      // "draft|<stopId>|<cat>" ids (see ensureWishPhotoInput).
+      var draftSaveFailed = false;
+      function saveDrafts() {
+        try {
+          var wish = {};
+          Object.keys(ui.wishInputs || {}).forEach(function (k) {
+            if (ui.wishInputs[k]) wish[k] = String(ui.wishInputs[k]).slice(0, 200);
+          });
+          window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+            wishInputs: wish,
+            expAmount: ui.expAmount || "", expNote: ui.expNote || "",
+            expCategory: ui.expCategory, expPayment: ui.expPayment,
+            expStopId: ui.expStopId || "", taxFreeMode: ui.taxFreeMode,
+            editingExpenseId: ui.editingExpenseId
+          }));
+          draftSaveFailed = false;
+          return true;
+        } catch (e) { draftSaveFailed = true; return false; }
+      }
+      (function restoreDrafts() {
+        try {
+          var rawD = window.localStorage.getItem(DRAFT_KEY);
+          if (!rawD) return;
+          var d = JSON.parse(rawD);
+          if (!d || typeof d !== "object") return;
+          if (d.wishInputs && typeof d.wishInputs === "object")
+            Object.keys(d.wishInputs).forEach(function (k) {
+              if (typeof d.wishInputs[k] === "string" && d.wishInputs[k])
+                ui.wishInputs[k] = d.wishInputs[k].slice(0, 200);
+            });
+          if (typeof d.expAmount === "string") ui.expAmount = d.expAmount.slice(0, 12);
+          if (typeof d.expNote === "string") ui.expNote = d.expNote.slice(0, 500);
+          if (CATEGORIES.indexOf(d.expCategory) >= 0) ui.expCategory = d.expCategory;
+          if (d.expPayment === "刷卡" || d.expPayment === "現金") ui.expPayment = d.expPayment;
+          if (typeof d.expStopId === "string" && stopById(d.expStopId)) ui.expStopId = d.expStopId;
+          if (d.taxFreeMode === "excl" || d.taxFreeMode === "incl") ui.taxFreeMode = d.taxFreeMode;
+          if (d.editingExpenseId != null &&
+              store.expenses.some(function (e) { return e.id === d.editingExpenseId; }))
+            ui.editingExpenseId = d.editingExpenseId;
+        } catch (e) {}
+      })();
+      // Simulation/test mode: a labelled rehearsal clock. Manual check-in,
+      // delay and skip actions write to ui.sim* memory only and never touch
+      // the real records in store/localStorage.
+      function nowMs() {
+        if (ui.simEnabled && ui.simAtMs)
+          return ui.simAtMs + (ui.simStartedAtReal ? Date.now() - ui.simStartedAtReal : 0);
+        return Date.now();
+      }
+      var SIM_BLOCK_MSG = "模擬模式中不會寫入真實記帳、清單、照片或定位設定；請先結束模擬再操作。";
+      function effectiveTodayStr() {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(nowMs()));
+      }
+
+      // ---- sensitive-data warning for free-text inputs ----
+      // Format-based guard on the checklist (incl. photo captions), its
+      // edits, and expense notes: if the text looks like an email, phone,
+      // passport / Taiwan ID, credit-card number, booking code, or a
+      // sensitive keyword next to a code, saving pauses behind a
+      // 取消 / 仍要儲存 dialog. Benign travel numbers are scrubbed first
+      // (MapCode, dates, times, currency amounts) so prices, gathering
+      // times and car-nav codes do not false-trigger. Detection is a
+      // heuristic: it can miss things (and cannot read text inside
+      // photos), so the dialog says so instead of promising safety.
+      var sensitivePendingAction = null;
+      var sensitiveReturnFocus = null;
+      var sensitiveApprovedTexts = {}; // exact texts approved this session only
+      function maskSensitive(v) {
+        v = String(v || "");
+        if (v.length <= 4) return "***";
+        return v.slice(0, 2) + "***" + v.slice(-2);
+      }
+      function luhnOk(digits) {
+        var sum = 0, alt = false;
+        for (var i = digits.length - 1; i >= 0; i--) {
+          var d = digits.charCodeAt(i) - 48;
+          if (d < 0 || d > 9) return false;
+          if (alt) { d = d * 2; if (d > 9) d -= 9; }
+          sum += d; alt = !alt;
+        }
+        return digits.length >= 13 && sum % 10 === 0;
+      }
+      function detectSensitive(text) {
+        if (!text) return [];
+        // Normalise full-width ASCII (０９１２, ＡＢＣ, ：) to half-width.
+        var t = String(text).replace(/[！-～]/g, function (ch) {
+          return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+        }).replace(/　/g, " ");
+        var findings = [], seen = {};
+        function add(label, sample) {
+          if (seen[label]) return;
+          seen[label] = true;
+          findings.push({ label: label, masked: sample ? maskSensitive(sample) : null });
+        }
+        // Scrub benign numeric formats before digit-based checks.
+        var scrubNoMap = t
+          .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, " ") // dates
+          .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ") // times
+          .replace(/(?:NT\$|¥|￥|\$)\s*[\d,]+(?:\.\d+)?/gi, " ") // currency amounts
+          .replace(/[\d,]+\s*(?:日圓|日元|台幣|元|円)/g, " ");
+        // MapCode (485 693 485*14) is scrubbed for most checks, but not
+        // for phones: +886 912 345 678 has the same 3-3-3 shape.
+        var scrub = scrubNoMap
+          .replace(/\b\d{2,3}\s+\d{3}\s+\d{3}(?:\s*\*\s*\d{2})?\b/g, " ");
+        var m;
+        if ((m = t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/))) add("Email", m[0]);
+        if ((m = scrub.match(/\b[A-Za-z][1289]\d{8}\b/))) add("身分證字號", m[0]);
+        // Credit card: 13-19 digits, grouped or continuous, Luhn-valid.
+        var cardCands = scrub.match(/\b(?:\d[ -]?){12,18}\d\b/g) || [];
+        for (var ci = 0; ci < cardCands.length; ci++) {
+          var digits = cardCands[ci].replace(/\D/g, "");
+          if (digits.length >= 13 && digits.length <= 19 && luhnOk(digits)) {
+            add("信用卡號", digits); break;
+          }
+        }
+        // Phones: Taiwan mobile/landline, Japan mobile/landline, intl.
+        var phoneRes = [
+          /(?:\+?886[-\s]?9|09)\d{2}[-\s]?\d{3}[-\s]?\d{3}\b/,
+          /\(0[2-8]\)\s?\d{3,4}[-\s]?\d{4}\b/,
+          /\b0[789]0[-\s]?\d{4}[-\s]?\d{4}\b/,
+          /\b0[2-8][-\s]\d{3,4}[-\s]\d{4}\b/,
+          /\b0\d{1,3}[-\s]\d{3,4}[-\s]\d{4}\b/,
+          /\b0[2-8]\d{7,8}\b/,
+          /\+\d{1,3}[-\s](?:\d[-\s]?){7,}\d/
+        ];
+        for (var pi = 0; pi < phoneRes.length; pi++) {
+          if ((m = scrubNoMap.match(phoneRes[pi]))) { add("電話號碼", m[0]); break; }
+        }
+        // Taiwan passport is 9 digits; a bare 9-digit run in a note is
+        // far more likely a document/order number than a price.
+        if (!seen["電話號碼"] && !seen["信用卡號"] && (m = scrub.match(/\b\d{9}\b/)))
+          add("護照／證件號碼", m[0]);
+        // Standalone booking/PNR-style code: 6-10 upper-case alphanumerics
+        // with at least two letters and two digits (ABC123, X7K2P9).
+        // Flight numbers (CI310), FunPASS, eSIM and model names stay clean.
+        var tokens = scrub.match(/\b[A-Z0-9]{6,10}\b/g) || [];
+        for (var ti = 0; ti < tokens.length; ti++) {
+          var tok = tokens[ti];
+          var letters = (tok.match(/[A-Z]/g) || []).length;
+          var nums = (tok.match(/\d/g) || []).length;
+          if (letters >= 2 && nums >= 2 &&
+              !/^(COVID19|IPHONE\d+|ANDROID\d+|WINDOWS\d+|GALAXY.*)$/.test(tok)) {
+            add("訂位／預約代號", tok); break;
+          }
+        }
+        // Sensitive keyword next to a code-like value. The keyword alone
+        // ("記得帶護照", "訂位代號在 Wallet 裡") never warns: a digit-bearing
+        // token of 4+ chars must sit within a small window of the keyword
+        // (passwords may be letters-only after a colon).
+        var keywordRules = [
+          { label: "訂位／預約代號", re: /訂位代號|訂房代號|預約編號|預約號碼|預訂編號|確認碼|確認編號|取票代號|\bPNR\b|booking\s*(?:code|ref(?:erence)?|number|no\.?)|reservation\s*(?:code|number|no\.?)/i },
+          { label: "護照／證件號碼", re: /護照(?:號碼|編號|號)|passport\s*(?:no\.?|number|#)/i },
+          { label: "身分證字號", re: /身[分份]證(?:字號|號碼|編號)/ },
+          { label: "信用卡號", re: /信用卡(?:號碼|卡號|號)|卡號|\bCVV\b|\bCVC\b/i },
+          { label: "密碼", re: /密碼|password|passwd|\bPIN\s*碼/i, password: true },
+          { label: "銀行帳號", re: /銀行帳號|帳戶號碼|account\s*(?:no\.?|number)/i },
+          { label: "電話號碼", re: /電話|手機號碼|聯絡電話|\bTEL\b/i },
+          { label: "Email", re: /e-?mail|電子郵件|信箱/i }
+        ];
+        keywordRules.forEach(function (rule) {
+          var km = scrub.match(rule.re);
+          if (!km) return;
+          var start = Math.max(0, km.index - 24);
+          var win = scrub.slice(start, km.index + km[0].length + 36)
+            .replace(rule.re, " ");
+          if (rule.password) {
+            var pv = win.match(/[:=]\s*(\S{4,})/);
+            if (pv) { add(rule.label, pv[1]); return; }
+          }
+          var codes = win.match(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/g) || [];
+          for (var i = 0; i < codes.length; i++) {
+            var code = codes[i];
+            var bare = code.replace(/-/g, "");
+            var minLen = /\b(?:CVV|CVC)\b/i.test(km[0]) ? 3 : 4;
+            if (bare.length >= minLen && /\d/.test(bare)) { add(rule.label, code); return; }
+          }
+        });
+        return findings;
+      }
+      function sensitiveLabelsIn(texts) {
+        var labels = [], seen = {};
+        (texts || []).forEach(function (tx) {
+          detectSensitive(tx).forEach(function (f) {
+            if (!seen[f.label]) { seen[f.label] = true; labels.push(f.label); }
+          });
+        });
+        return labels;
+      }
+      // Run proceed() now, or pause behind the warning dialog first.
+      function guardSensitive(text, proceed, focusSelector) {
+        var findings = sensitiveApprovedTexts[String(text || "")]
+          ? [] : detectSensitive(text);
+        if (!findings.length) { proceed(); return; }
+        sensitivePendingAction = function () {
+          sensitiveApprovedTexts[String(text || "")] = true;
+          proceed();
+        };
+        sensitiveReturnFocus = focusSelector || null;
+        ui.sensitiveWarn = findings;
+        render();
+        var cancelBtn = app.querySelector("[data-sensitive-cancel]");
+        if (cancelBtn) cancelBtn.focus();
+      }
+      function cancelSensitiveWarn() {
+        sensitivePendingAction = null;
+        ui.sensitiveWarn = null;
+        var sel = sensitiveReturnFocus;
+        sensitiveReturnFocus = null;
+        render();
+        if (sel) {
+          var el = app.querySelector(sel);
+          if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} }
+        }
+      }
+
+      function dayStops(day) { return STOPS.filter(function (s) { return s.day === day; }); }
+      function delayOf(day) {
+        if (ui.simEnabled) return ui.simDelays[day] || { fromSort: 0, offsetMin: 0, anchorId: null };
+        return store.delays[day] || { fromSort: 0, offsetMin: 0, anchorId: null };
+      }
+      function isSkipped(stop) {
+        return !!(ui.simEnabled ? ui.simSkipped[stop.id] : store.skipped[stop.id]);
+      }
+      // Actual arrival/departure minutes (JST) for a stop, from the
+      // check-in records (simulation records stay separate).
+      function actualMinOf(stop) {
+        var v = visitOf(stop);
+        function toMinOf(ms) {
+          if (!ms) return null;
+          var d = new Date(ms + 9 * 3600000);
+          return d.getUTCHours() * 60 + d.getUTCMinutes();
+        }
+        return {
+          arrival: v ? toMinOf(v.arrivedAt) : null,
+          departure: v ? toMinOf(v.departedAt) : null
+        };
+      }
+      // Ripple (連鎖推算) schedule for one day — same engine as the MVP
+      // version (timeline.ts): adjusted start = max(planned start,
+      // previous adjusted/actual end + travel), so gaps and
+      // cannot-leave-early stops absorb delay instead of passing it
+      // through. A manual delay offset anchors at fromSort; after a
+      // cannot-leave-early stop the offset no longer applies. Deadline
+      // （期限型） stops are not anchors: they shift with the chain and
+      // warn when projected late. Skipped stops leave the chain and
+      // pull later planned times earlier by duration + onward travel.
+      var schedCache = {};
+      function clearSchedCache() { schedCache = {}; }
+      function scheduleForDay(day, delayOverride, skippedOverride) {
+        if (!delayOverride && !skippedOverride && schedCache[day]) return schedCache[day];
+        var stops = dayStops(day);
+        var delay = delayOverride || delayOf(day);
+        var out = {};
+        var prevEnd = null, prevTravel = 0, skipSaving = 0;
+        var offsetActive = !!(delay && delay.offsetMin);
+        var anchorSort = delay ? delay.fromSort : 0;
+        if (delay && delay.anchorId) {
+          var anc = stopById(delay.anchorId);
+          if (anc && anc.day === day) anchorSort = anc.sort;
+        }
+        stops.forEach(function (s) {
+          var duration = Math.max(0, (s.endMin != null ? s.endMin : s.startMin) - s.startMin);
+          var plannedEndBase = s.endMin != null ? s.endMin : s.startMin;
+          var skipped = skippedOverride ? !!skippedOverride[s.id] : isSkipped(s);
+          var actual = actualMinOf(s);
+          if (skipped) {
+            out[s.id] = {
+              start: s.startMin, end: plannedEndBase,
+              shiftStart: 0, shiftEnd: 0, earliestArrival: null,
+              chainEnd: prevEnd != null ? prevEnd : plannedEndBase,
+              skipped: true
+            };
+            skipSaving += duration + (s.travelMin || 0);
+            return;
+          }
+          var earliest = prevEnd == null ? null : prevEnd + prevTravel;
+          var isAnchor = offsetActive && s.sort === anchorSort;
+          var afterAnchor = offsetActive && s.sort > anchorSort;
+          var start;
+          if (s.fixed) {
+            start = s.startMin;
+            skipSaving = 0; // fixed stop resets accumulated skip savings
+          } else if (actual.arrival != null) {
+            start = actual.arrival;
+          } else {
+            var planned = s.startMin - skipSaving;
+            if (isAnchor && s.endMin == null) {
+              // Point-in-time stop (no end): delay shifts start directly
+              var targetStart = planned + delay.offsetMin;
+              start = delay.offsetMin >= 0
+                ? Math.max(targetStart, earliest != null ? earliest : targetStart)
+                : (earliest != null ? Math.max(targetStart, Math.min(planned, earliest)) : targetStart);
+            } else if (afterAnchor && delay.offsetMin < 0) {
+              // Early departure from anchor pulls subsequent stops earlier up to |offsetMin|
+              var pulled = planned + delay.offsetMin;
+              start = earliest != null
+                ? Math.min(planned, Math.max(pulled, earliest))
+                : pulled;
+            } else {
+              start = earliest != null ? Math.max(planned, earliest) : planned;
+            }
+          }
+          var projectedEnd = start + duration;
+          if (isAnchor && s.endMin != null) {
+            // Adjusting departure at THIS stop (works for both +delay and -early, and even if a fixed activity ran late)
+            if (s.fixed) {
+              if (delay.offsetMin > 0) projectedEnd = plannedEndBase + delay.offsetMin;
+            } else {
+              var targetEnd = plannedEndBase - skipSaving + delay.offsetMin;
+              projectedEnd = delay.offsetMin >= 0
+                ? Math.max(start + duration, targetEnd)
+                : Math.max(start, targetEnd);
+            }
+          }
+          var end = (actual.departure != null && actual.departure >= start)
+            ? actual.departure : projectedEnd;
+          var chainEnd = actual.departure != null ? actual.departure : end;
+          // Fixed stop absorbs ripple AFTER its own departure is calculated
+          if (s.fixed) {
+            offsetActive = false;
+            skipSaving = 0;
+          }
+          out[s.id] = {
+            start: start, end: end,
+            shiftStart: start - s.startMin,
+            shiftEnd: end - plannedEndBase,
+            earliestArrival: earliest, chainEnd: chainEnd, skipped: false
+          };
+          prevEnd = chainEnd;
+          prevTravel = s.travelMin || 0;
+        });
+        if (!delayOverride && !skippedOverride) schedCache[day] = out;
+        return out;
+      }
+      function schedOf(stop) {
+        return scheduleForDay(stop.day)[stop.id] ||
+          { start: stop.startMin, end: stop.endMin != null ? stop.endMin : stop.startMin, shiftStart: 0, shiftEnd: 0, skipped: false };
+      }
+      function adjOf(stop) { return schedOf(stop).shiftStart; }
+      function adjEndOf(stop) { return schedOf(stop).shiftEnd; }
+      // Would a delay anchored at `stop` change any later stop (or break
+      // a fixed/deadline time)? Used to avoid prompting when slack absorbs it.
+      function delayHasImpact(stop, offsetMin) {
+        var stops = dayStops(stop.day);
+        var withDelay = scheduleForDay(stop.day,
+          { anchorId: stop.id, fromSort: stop.sort, offsetMin: offsetMin });
+        for (var i = stop.sort + 1; i < stops.length; i++) {
+          var s = stops[i];
+          if (withDelay[s.id] && withDelay[s.id].shiftStart !== 0) return true;
+          if (s.fixed || s.deadlineMin != null) {
+            var limit = s.deadlineMin != null ? s.deadlineMin : s.startMin;
+            var arrive = withDelay[s.id] ? withDelay[s.id].earliestArrival : null;
+            if (arrive != null && arrive > limit) return true;
+            if (s.fixed) return false; // fixed stop absorbs the rest
+          }
+        }
+        return false;
+      }
+      // Built-in fallback (Frankfurter reference rate, 2026-12-15) so the
+      // converter and expense totals always work, even if every online
+      // source is unreachable (offline, blocked network, Safari quirks).
+      // A successful online update or a manual rate replaces it.
+      var DEFAULT_RATE = { rate: 0.20458, date: "2026-12-15", source: "default" };
+      function currentRate() {
+        if (store.manualRate && store.manualRate.rate > 0)
+          return { rate: store.manualRate.rate, date: store.manualRate.date, source: "manual" };
+        if (store.rate && store.rate.rate > 0)
+          return { rate: store.rate.rate, date: store.rate.date, source: store.rate.source || "frankfurter" };
+        return { rate: DEFAULT_RATE.rate, date: DEFAULT_RATE.date, source: "default" };
+      }
+      function toTwd(amount) {
+        var r = currentRate().rate;
+        return r ? Math.round(amount * r) : null;
+      }
+      function twdText(n) {
+        var t = toTwd(n);
+        return t == null ? "" : " ≈ NT$" + t.toLocaleString();
+      }
+      // Each expense locks the rate at entry time, so later rate moves do
+      // not rewrite history (cash vs card reconciliation stays stable).
+      function expenseTwd(e) {
+        var r = (e && e.rateJpyToTwd > 0) ? e.rateJpyToTwd : currentRate().rate;
+        return r ? Math.round(e.amountJpy * r) : null;
+      }
+      function expenseTwdText(e) {
+        var v = expenseTwd(e);
+        return v == null ? "" : " ≈ NT$" + v.toLocaleString();
+      }
+      function expensesTwd(list) {
+        var sum = 0, any = false;
+        (list || []).forEach(function (e) {
+          var v = expenseTwd(e);
+          if (v != null) { sum += v; any = true; }
+        });
+        return any ? sum : null;
+      }
+      function expensesTwdText(list) {
+        var v = expensesTwd(list);
+        return v == null ? "" : " ≈ NT$" + v.toLocaleString();
+      }
+      function paymentTotals(list) {
+        var out = { "現金": 0, "刷卡": 0 };
+        (list || []).forEach(function (e) {
+          var p = e.payment === "刷卡" ? "刷卡" : "現金";
+          out[p] += e.amountJpy || 0;
+        });
+        return out;
+      }
+      function stopTotal(id) {
+        return store.expenses.filter(function (e) { return e.stopId === id; })
+          .reduce(function (a, e) { return a + e.amountJpy; }, 0);
+      }
+      // ---- per-stop wishlist （我的清單）, this device only ----
+      function wishItems(stopId) {
+        var list = store.wishlist[String(stopId)];
+        return Array.isArray(list) ? list : [];
+      }
+      function wishProgress(stopId) {
+        var list = wishItems(stopId);
+        return {
+          done: list.filter(function (w) { return w.done; }).length,
+          total: list.length
+        };
+      }
+      function wishKey(stopId, catKey) { return String(stopId) + "|" + catKey; }
+      function wishCatLabel(key) {
+        var c = WISH_CATS.filter(function (x) { return x.key === key; })[0];
+        return c ? c.label : key;
+      }
+      function wishItemLabel(w) { return (w && w.text) ? w.text : "（只有照片）"; }
+
+      // ---- checklist photos: Blobs in IndexedDB only ----
+      // Canvas re-encode strips EXIF/GPS. Photos (checklist, own/review
+      // via checklist, and picked-but-not-added drafts) are stored ONLY
+      // as Blobs in IndexedDB, whose quota is far larger than
+      // localStorage's ~5MB. localStorage keeps text + tiny metadata
+      // (photo ids live in the wishlist items; last-backup date in
+      // STORAGE_META_KEY) and NO photo bytes. The previous dual-store
+      // design kept a mid-size copy in localStorage; that copy filled
+      // the text quota and silently broke saving (2026-12-16), so it
+      // is migrated into IndexedDB on open and then deleted. The
+      // insurance copy is the exported JSON backup (full photos),
+      // restorable via 匯入還原 into IndexedDB.
+      var wishPhotoCache = {};   // id -> {full, thumb (object URLs), fullBlob, thumbBlob, w, h, stopId, createdAt}
+      var wishPhotosLoaded = false;    // a load attempt has finished
+      var wishPhotoLoadOk = false;     // IndexedDB read actually succeeded
+      var wishPhotoLoadState = "idle"; // idle|loading|loaded|error
+      var wishPhotoLoadPromise = null;
+      var wishPhotoDbPromise = null;
+      var wishPhotoTarget = null;
+      var wishPhotoInput = null;
+      var wishStoragePersisted = null; // null = unknown yet
+      var photoMigration = { pending: 0, done: false, error: false };
+      var storageEstimate = { usage: null, quota: null, at: 0, error: false, loading: false };
+      // Last-backup record, same shape as the MVP version's LastBackup.
+      var storageMeta = { lastBackup: null, photoMigratedAt: null };
+      try {
+        var rawMeta = window.localStorage.getItem(STORAGE_META_KEY);
+        if (rawMeta) {
+          var parsedMeta = JSON.parse(rawMeta);
+          if (parsedMeta && typeof parsedMeta === "object") {
+            if (parsedMeta.lastBackup && typeof parsedMeta.lastBackup === "object" &&
+                typeof parsedMeta.lastBackup.at === "number") {
+              storageMeta.lastBackup = parsedMeta.lastBackup;
+            } else if (typeof parsedMeta.lastBackupAt === "number") {
+              // Migrate the pre-alignment record shape.
+              storageMeta.lastBackup = {
+                at: parsedMeta.lastBackupAt,
+                kind: parsedMeta.lastBackupKind === "json" ? "json" : "zip",
+                stops: STOPS.length, expenses: 0, checklist: 0,
+                photos: typeof parsedMeta.lastBackupPhotoCount === "number"
+                  ? parsedMeta.lastBackupPhotoCount : 0,
+                checklistPhotos: 0, failedPhotos: 0
+              };
+            }
+            if (typeof parsedMeta.photoMigratedAt === "number")
+              storageMeta.photoMigratedAt = parsedMeta.photoMigratedAt;
+          }
+        }
+      } catch (e) {}
+      function saveStorageMeta() {
+        try { window.localStorage.setItem(STORAGE_META_KEY, JSON.stringify(storageMeta)); }
+        catch (e) {}
+      }
+      function wishPhotoNewId() {
+        return "wp-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      }
+      function requestPersistentStorage() {
+        try {
+          if (!navigator.storage || !navigator.storage.persist) return Promise.resolve(null);
+          var p = navigator.storage.persisted
+            ? navigator.storage.persisted() : Promise.resolve(false);
+          return p.then(function (already) {
+            if (already) return true;
+            return navigator.storage.persist();
+          }).then(function (granted) {
+            if (typeof granted === "boolean") wishStoragePersisted = granted;
+            // No manual 申請儲存保護 button: this runs automatically on
+            // open and after photo writes; only the status line in the
+            // 備份 tab shows the result.
+            if (ui.tab === "backup") renderKeepScroll();
+            return wishStoragePersisted;
+          }).catch(function () { return wishStoragePersisted; });
+        } catch (e) { return Promise.resolve(null); }
+      }
+      function referencedPhotoIds() {
+        var ref = {};
+        Object.keys(store.wishlist || {}).forEach(function (sid) {
+          (store.wishlist[sid] || []).forEach(function (w) {
+            if (w && w.photoId) ref[w.photoId] = sid;
+          });
+        });
+        (store.myPhotos || []).forEach(function (p) {
+          if (p && p.photoId) ref[p.photoId] = p.stopId;
+        });
+        return ref;
+      }
+      // ---- 每站「我的照片」 (same feature as the MVP version) ----
+      function myPhotosOf(stopId) {
+        return (store.myPhotos || []).filter(function (p) { return p.stopId === stopId; });
+      }
+      function myPhotoCount(day) {
+        if (!day) return (store.myPhotos || []).length;
+        var ids = {};
+        dayStops(day).forEach(function (s) { ids[s.id] = true; });
+        return (store.myPhotos || []).filter(function (p) { return ids[p.stopId]; }).length;
+      }
+      function checklistPhotoCount() {
+        var n = 0;
+        Object.keys(store.wishlist || {}).forEach(function (sid) {
+          (store.wishlist[sid] || []).forEach(function (w) { if (w && w.photoId) n++; });
+        });
+        return n;
+      }
+      function checklistItemCount() {
+        var n = 0;
+        Object.keys(store.wishlist || {}).forEach(function (sid) {
+          n += (store.wishlist[sid] || []).length;
+        });
+        return n;
+      }
+      // --- Blob helpers ---
+      function dataUrlToBlob(u) {
+        var comma = u.indexOf(",");
+        var head = u.slice(0, comma);
+        var mime = (head.match(/data:([^;]+)/) || [])[1] || "image/jpeg";
+        var bin = atob(u.slice(comma + 1));
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Blob([bytes], { type: mime });
+      }
+      function blobToDataUrl(blob) {
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { resolve(r.result); };
+          r.onerror = function () { reject(r.error || new Error("read blob failed")); };
+          r.readAsDataURL(blob);
+        });
+      }
+      function toBlob(v) {
+        if (!v) return null;
+        if (typeof Blob !== "undefined" && v instanceof Blob) return v;
+        if (typeof v === "string" && v.indexOf("data:image/") === 0) {
+          try { return dataUrlToBlob(v); } catch (e) { return null; }
+        }
+        return null;
+      }
+      // Normalise any photo shape (new Blob entry, legacy IDB row with
+      // data-URL strings, imported backup entry, legacy LS backup) into
+      // a cache entry with object URLs for display + Blobs for storage.
+      function normalizePhoto(photo, stopId) {
+        if (!photo) return null;
+        var fullBlob = toBlob(photo.fullBlob || photo.full);
+        if (!fullBlob) return null;
+        var thumbBlob = toBlob(photo.thumbBlob || photo.thumb) || fullBlob;
+        return {
+          full: URL.createObjectURL(fullBlob),
+          thumb: thumbBlob === fullBlob ? null : URL.createObjectURL(thumbBlob),
+          fullBlob: fullBlob, thumbBlob: thumbBlob,
+          w: photo.w || null, h: photo.h || null,
+          stopId: stopId || photo.stopId || null,
+          createdAt: photo.createdAt || null
+        };
+      }
+      function photoThumbUrl(ph) { return ph.thumb || ph.full; }
+      function safeRevoke(url) {
+        if (!url || url.indexOf("blob:") !== 0) return;
+        if (ui.zoom && ui.zoom.src === url) return;
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      }
+      function setWishPhotoCache(id, entry) {
+        var old = wishPhotoCache[id];
+        if (old && old !== entry) { safeRevoke(old.full); safeRevoke(old.thumb); }
+        wishPhotoCache[id] = entry;
+        return entry;
+      }
+      function photoBytes(ph) {
+        if (!ph) return 0;
+        var n = ph.fullBlob ? ph.fullBlob.size : 0;
+        if (ph.thumbBlob && ph.thumbBlob !== ph.fullBlob) n += ph.thumbBlob.size;
+        return n;
+      }
+      function fmtBytes(n) {
+        if (n == null || !isFinite(n)) return "—";
+        if (n < 1024) return n + " B";
+        if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+        if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+        return (n / 1073741824).toFixed(2) + " GB";
+      }
+      // --- legacy localStorage photo backups (migration source only) ---
+      function readLegacyPhotoBackups() {
+        try {
+          var raw = window.localStorage.getItem(PHOTO_BACKUP_KEY);
+          var map = raw ? JSON.parse(raw) : null;
+          if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+          Object.keys(map).forEach(function (id) {
+            var r = map[id];
+            if (!r || typeof r.img !== "string" || r.img.indexOf("data:image/") !== 0)
+              delete map[id];
+          });
+          return map;
+        } catch (e) { return {}; }
+      }
+      function legacyPhotoBackupBytes() {
+        try {
+          var raw = window.localStorage.getItem(PHOTO_BACKUP_KEY);
+          return raw ? new Blob([raw]).size : 0;
+        } catch (e) { return 0; }
+      }
+      // --- IndexedDB (sole photo store) ---
+      function wishPhotoDb() {
+        if (wishPhotoDbPromise) return wishPhotoDbPromise;
+        wishPhotoDbPromise = new Promise(function (resolve, reject) {
+          if (!window.indexedDB) { reject(new Error("no indexedDB")); return; }
+          var settled = false;
+          var timer = setTimeout(function () {
+            if (!settled) { settled = true; reject(new Error("indexedDB open timeout")); }
+          }, 8000);
+          var req;
+          try { req = window.indexedDB.open("okinawa-github-photos", 1); }
+          catch (e) { clearTimeout(timer); reject(e); return; }
+          req.onupgradeneeded = function () {
+            var db = req.result;
+            if (!db.objectStoreNames.contains("photos"))
+              db.createObjectStore("photos", { keyPath: "id" });
+          };
+          req.onsuccess = function () {
+            if (settled) { try { req.result.close(); } catch (e) {} return; }
+            settled = true;
+            clearTimeout(timer);
+            var db = req.result;
+            db.onversionchange = function () {
+              try { db.close(); } catch (e) {}
+              wishPhotoDbPromise = null;
+            };
+            resolve(db);
+          };
+          req.onerror = function () {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(req.error || new Error("indexedDB open failed"));
+            }
+          };
+          req.onblocked = function () {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(new Error("indexedDB blocked"));
+            }
+          };
+        }).catch(function (e) {
+          // Never cache a failed open: the next attempt must retry fresh.
+          wishPhotoDbPromise = null;
+          throw e;
+        });
+        return wishPhotoDbPromise;
+      }
+      function wishPhotoIdb(mode, run) {
+        return wishPhotoDb().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx, req;
+            try {
+              tx = db.transaction("photos", mode);
+              req = run(tx.objectStore("photos"));
+            } catch (e) {
+              wishPhotoDbPromise = null; // closed/stale connection: reopen next time
+              reject(e);
+              return;
+            }
+            tx.oncomplete = function () { resolve(req ? req.result : null); };
+            tx.onerror = function () { reject(tx.error || new Error("indexedDB tx failed")); };
+            tx.onabort = function () { reject(tx.error || new Error("indexedDB tx aborted")); };
+          });
+        });
+      }
+      // Write one photo as Blobs and read it back in a fresh transaction:
+      // resolve only when the stored bytes match. No localStorage copy.
+      function wishPhotoPut(id, photo, stopId) {
+        var entry = (photo && photo.fullBlob && photo.full &&
+            photo.full.indexOf("blob:") === 0)
+          ? photo : normalizePhoto(photo, stopId);
+        if (!entry) return Promise.reject(new Error("photo data missing"));
+        if (stopId) entry.stopId = stopId;
+        if (!entry.createdAt) entry.createdAt = Date.now();
+        setWishPhotoCache(id, entry);
+        return wishPhotoIdb("readwrite", function (store) {
+          return store.put({ id: id, fullBlob: entry.fullBlob, thumbBlob: entry.thumbBlob,
+            w: entry.w, h: entry.h, stopId: entry.stopId || null,
+            createdAt: entry.createdAt, bytes: photoBytes(entry) });
+        }).then(function () {
+          return wishPhotoIdb("readonly", function (store) { return store.get(id); });
+        }).then(function (row) {
+          if (!row || !row.fullBlob || row.fullBlob.size !== entry.fullBlob.size)
+            throw new Error("indexedDB verify failed");
+          // No Cache API photo copy: it shares the quota bucket with
+          // IndexedDB, so it doubles the footprint and hastens the
+          // eviction it was meant to survive (2026-12-16 field test:
+          // photos and their Cache copies vanished together).
+          // Legacy Cache copies are still read once on load, then
+          // deleted to reclaim quota (cleanupLegacyPhotoCache).
+          requestPersistentStorage();
+          refreshStorageEstimate(false);
+          return true;
+        });
+      }
+      function wishPhotoDelete(id) {
+        if (!id) return Promise.resolve();
+        var old = wishPhotoCache[id];
+        delete wishPhotoCache[id];
+        if (old) { safeRevoke(old.full); safeRevoke(old.thumb); }
+        // Also drop any not-yet-migrated legacy copy of the same photo.
+        try {
+          var map = readLegacyPhotoBackups();
+          if (map[id]) {
+            delete map[id];
+            if (Object.keys(map).length)
+              window.localStorage.setItem(PHOTO_BACKUP_KEY, JSON.stringify(map));
+            else window.localStorage.removeItem(PHOTO_BACKUP_KEY);
+          }
+        } catch (e) {}
+        return wishPhotoIdb("readwrite", function (store) { return store.delete(id); })
+          .then(function () { refreshStorageEstimate(false); })
+          .catch(function () {});
+      }
+      // Reclaim quota from previous versions: delete legacy Cache API
+      // photo copies (already restored into IndexedDB above when
+      // needed) and any other cache this origin holds (old asset
+      // cache), keeping only the tiny text-state mirror cache.
+      function cleanupLegacyPhotoCache() {
+        // Only legacy share-version caches are removed. The service
+        // worker's offline cache (okinawa-github-*) must never be
+        // deleted here, or offline opening breaks.
+        try {
+          if (!window.caches || !window.caches.keys) return;
+          window.caches.keys().then(function (names) {
+            names.forEach(function (name) {
+              if (name.indexOf("okinawa-share-") === 0)
+                window.caches.delete(name).catch(function () {});
+            });
+          }).catch(function () {});
+        } catch (e) {}
+      }
+      function loadWishPhotos(force) {
+        if (wishPhotoLoadState === "loading" && wishPhotoLoadPromise)
+          return wishPhotoLoadPromise;
+        if (wishPhotoLoadOk && !force) return Promise.resolve(wishPhotoCache);
+        wishPhotoLoadState = "loading";
+        // Legacy copies display immediately while migration runs, so a
+        // slow/blocked IndexedDB never looks like 照片遺失.
+        var legacy = readLegacyPhotoBackups();
+        Object.keys(legacy).forEach(function (id) {
+          if (!wishPhotoCache[id]) {
+            var r = legacy[id];
+            var entry = normalizePhoto({ full: r.img, w: r.w, h: r.h },
+              r.stopId ? legacyStopId(r.stopId) : null);
+            if (entry) setWishPhotoCache(id, entry);
+          }
+        });
+        wishPhotoLoadPromise = wishPhotoIdb("readonly", function (store) {
+          return store.getAll();
+        }).then(function (rows) {
+          var inDb = {}, rewrite = [];
+          (rows || []).forEach(function (r) {
+            if (!r || !r.id) return;
+            var entry = normalizePhoto(r, r.stopId ? legacyStopId(r.stopId) : null);
+            if (!entry) return;
+            inDb[r.id] = true;
+            setWishPhotoCache(r.id, entry);
+            // Rows written by older versions hold data-URL strings:
+            // rewrite them as Blobs (smaller, and the only format now).
+            if (!r.fullBlob) rewrite.push(r.id);
+          });
+          wishPhotosLoaded = true;
+          wishPhotoLoadOk = true;
+          wishPhotoLoadState = "loaded";
+          // Migration chain, sequential so a huge legacy set cannot
+          // stampede: legacy LS copies + string rows -> Blob rows,
+          // verified by wishPhotoPut; only then is the LS copy deleted.
+          var chain = Promise.resolve();
+          rewrite.forEach(function (pid) {
+            chain = chain.then(function () {
+              var ph = wishPhotoCache[pid];
+              return ph ? wishPhotoPut(pid, ph, ph.stopId).catch(function () {}) : null;
+            });
+          });
+          var remaining = {};
+          Object.keys(legacy).forEach(function (pid) {
+            chain = chain.then(function () {
+              if (inDb[pid]) return null; // already in IndexedDB: LS copy is redundant
+              var ph = wishPhotoCache[pid];
+              if (!ph) { remaining[pid] = legacy[pid]; return null; }
+              return wishPhotoPut(pid, ph, ph.stopId).then(function () {
+                inDb[pid] = true;
+              }).catch(function () { remaining[pid] = legacy[pid]; });
+            });
+          });
+          return chain.then(function () {
+            var left = Object.keys(remaining).length;
+            photoMigration.pending = left;
+            photoMigration.error = left > 0;
+            try {
+              if (left === 0) {
+                window.localStorage.removeItem(PHOTO_BACKUP_KEY);
+                if (Object.keys(legacy).length && !storageMeta.photoMigratedAt) {
+                  storageMeta.photoMigratedAt = Date.now();
+                  saveStorageMeta();
+                }
+                photoMigration.done = true;
+              } else {
+                // Keep only the copies that failed to migrate; retry
+                // next open. Deleting them would lose those photos.
+                window.localStorage.setItem(PHOTO_BACKUP_KEY, JSON.stringify(remaining));
+              }
+            } catch (e) {}
+            backfillAndCleanOrphans();
+            cleanupLegacyPhotoCache();
+            refreshStorageEstimate(false);
+            return wishPhotoCache;
+          });
+          function backfillAndCleanOrphans() {
+            // Backfill stopId + clean long-orphaned rows (photo put
+            // succeeded but the item was never added, e.g. app closed
+            // mid-add). 24h grace covers cross-tab races.
+            var referenced = referencedPhotoIds();
+            Object.keys(referenced).forEach(function (pid) {
+              var ph = wishPhotoCache[pid];
+              if (ph && ph.stopId !== referenced[pid]) {
+                ph.stopId = referenced[pid];
+                wishPhotoPut(pid, ph, referenced[pid]).catch(function () {});
+              }
+            });
+            var cutoff = Date.now() - 24 * 3600 * 1000;
+            Object.keys(wishPhotoCache).forEach(function (pid) {
+              if (referenced[pid] || pid.indexOf("draft|") === 0) return;
+              var ph = wishPhotoCache[pid];
+              if (ph && ph.createdAt && ph.createdAt < cutoff) wishPhotoDelete(pid);
+            });
+            refreshStorageEstimate(false);
+            return wishPhotoCache;
+          }
+        }).catch(function () {
+          // A failed read is NOT "loaded": UI must say 讀取失敗 (retryable),
+          // never 照片遺失. Legacy copies above still display, and stay
+          // in localStorage until migration can run.
+          wishPhotosLoaded = true;
+          wishPhotoLoadOk = false;
+          wishPhotoLoadState = "error";
+          photoMigration.pending = Object.keys(legacy).length;
+          photoMigration.error = photoMigration.pending > 0;
+          return wishPhotoCache;
+        }).then(function (cache) {
+          wishPhotoLoadPromise = null;
+          // Restore picked-but-not-added draft photos.
+          Object.keys(cache).forEach(function (pid) {
+            if (pid.indexOf("draft|") !== 0) return;
+            if (referencedPhotoIds()[pid]) return; // already a saved item's photo
+            var parts = pid.split("|");
+            if (parts.length < 3) return;
+            var dKey = parts[1] + "|" + parts[2];
+            var prev = ui.wishDraftPhotos[dKey];
+            if (!prev || (cache[pid].createdAt || 0) >= (prev.createdAt || 0)) {
+              ui.wishDraftPhotos[dKey] = cache[pid];
+              ui.wishDraftPhotoIds[dKey] = pid;
+              ui.wishDraftPersisted[dKey] = true;
+            }
+          });
+          if (ui.openListId != null || ui.tab === "video" ||
+              ui.tab === "settle" || ui.tab === "backup") {
+            var y = window.scrollY;
+            render();
+            window.scrollTo(0, y);
+          }
+          return cache;
+        });
+        return wishPhotoLoadPromise;
+      }
+      // --- capacity ---
+      function refreshStorageEstimate(rerender) {
+        if (storageEstimate.loading) return Promise.resolve(storageEstimate);
+        if (!navigator.storage || !navigator.storage.estimate) {
+          storageEstimate.error = true;
+          storageEstimate.at = Date.now();
+          return Promise.resolve(storageEstimate);
+        }
+        storageEstimate.loading = true;
+        return navigator.storage.estimate().then(function (est) {
+          storageEstimate.usage = typeof est.usage === "number" ? est.usage : null;
+          storageEstimate.quota = typeof est.quota === "number" ? est.quota : null;
+          storageEstimate.error = storageEstimate.usage == null;
+          storageEstimate.at = Date.now();
+          storageEstimate.loading = false;
+          if (rerender && ui.tab === "backup") {
+            var y = window.scrollY;
+            render();
+            window.scrollTo(0, y);
+          }
+          return storageEstimate;
+        }).catch(function () {
+          storageEstimate.error = true;
+          storageEstimate.at = Date.now();
+          storageEstimate.loading = false;
+          return storageEstimate;
+        });
+      }
+      function storageStats() {
+        var referenced = referencedPhotoIds();
+        var photoCount = 0, photoTotal = 0, draftCount = 0, draftTotal = 0, missing = 0;
+        Object.keys(referenced).forEach(function (pid) {
+          var ph = wishPhotoCache[pid];
+          if (ph) { photoCount++; photoTotal += photoBytes(ph); }
+          else missing++;
+        });
+        Object.keys(wishPhotoCache).forEach(function (pid) {
+          if (pid.indexOf("draft|") === 0 && !referenced[pid]) {
+            draftCount++;
+            draftTotal += photoBytes(wishPhotoCache[pid]);
+          }
+        });
+        var textBytes = 0;
+        try {
+          [LS_KEY, DRAFT_KEY, STORAGE_META_KEY].forEach(function (k) {
+            var v = window.localStorage.getItem(k);
+            if (v) textBytes += new Blob([v]).size;
+          });
+        } catch (e) {}
+        return {
+          photoCount: photoCount, photoBytes: photoTotal,
+          myPhotos: myPhotoCount(null),
+          checklistPhotos: checklistPhotoCount(),
+          draftCount: draftCount, draftBytes: draftTotal,
+          missing: missing, textBytes: textBytes,
+          legacyBytes: legacyPhotoBackupBytes()
+        };
+      }
+      function fmtBackupTime(at) {
+        return new Intl.DateTimeFormat("zh-TW", {
+          month: "numeric", day: "numeric",
+          hour: "2-digit", minute: "2-digit", hour12: false
+        }).format(new Date(at));
+      }
+      // Backup-as-insurance reminder — same thresholds as the MVP
+      // version: no record with user data, failed photos, a JSON backup
+      // while 我的照片 exist, anything added since the last backup, or
+      // a backup older than a week.
+      function backupReminderText() {
+        var last = storageMeta.lastBackup;
+        var counts = {
+          photos: myPhotoCount(null),
+          checklist: checklistItemCount(),
+          expenses: store.expenses.length
+        };
+        var hasData = counts.photos + counts.checklist + counts.expenses > 0;
+        if (!last)
+          return hasData
+            ? "這支手機還沒有備份紀錄（舊版匯出的備份不會被記錄）。建議到「備份」匯出完整 ZIP，存到手機檔案或雲端當保險。"
+            : null;
+        if (last.failedPhotos > 0)
+          return "上次備份（" + fmtBackupTime(last.at) + "）有 " + last.failedPhotos +
+            " 張照片沒包進去，連線後請再匯出一次完整備份。";
+        // JSON and ZIP are both complete backups (JSON embeds 我的照片
+        // as data URLs). Older JSON records stored photos=0, so the
+        // new-photos diff below still nudges.
+        var parts = [];
+        if (counts.photos - last.photos > 0)
+          parts.push("照片 +" + (counts.photos - last.photos) + " 張");
+        if (counts.checklist - last.checklist > 0)
+          parts.push("清單 +" + (counts.checklist - last.checklist) + " 項");
+        if (counts.expenses - last.expenses > 0)
+          parts.push("記帳 +" + (counts.expenses - last.expenses) + " 筆");
+        var ageDays = (Date.now() - last.at) / 86400000;
+        if (parts.length)
+          return "上次備份是 " + fmtBackupTime(last.at) + "，之後新增了" +
+            parts.join("、") + "，還沒被備份涵蓋，建議再匯出一次。";
+        if (ageDays >= 7 && hasData)
+          return "上次備份是 " + fmtBackupTime(last.at) +
+            "（已超過一週），建議再匯出一次完整備份當保險。";
+        return null;
+      }
+      function markBackupDone(snapshot) {
+        storageMeta.lastBackup = {
+          at: Date.now(),
+          kind: snapshot.kind,
+          stops: snapshot.stops,
+          expenses: snapshot.expenses,
+          checklist: snapshot.checklist,
+          photos: snapshot.photos,
+          checklistPhotos: snapshot.checklistPhotos,
+          failedPhotos: snapshot.failedPhotos
+        };
+        saveStorageMeta();
+      }
+      function fmtDateTime(ms) {
+        if (!ms) return "尚未備份";
+        var d = new Date(ms);
+        function p2(n) { return String(n).padStart(2, "0"); }
+        return d.getFullYear() + "/" + p2(d.getMonth() + 1) + "/" + p2(d.getDate()) +
+          " " + p2(d.getHours()) + ":" + p2(d.getMinutes());
+      }
+      // Capacity card shown only in the 備份 tab (with export/import).
+      // Percentages come
+      // from navigator.storage.estimate() (whole-origin usage/quota);
+      // photo/text sizes are computed locally so they stay meaningful
+      // even where estimate() is unavailable.
+      function renderStorageCapacity() {
+        if (Date.now() - storageEstimate.at > 60000 && !storageEstimate.loading)
+          refreshStorageEstimate(true);
+        var st = storageStats();
+        var est = storageEstimate;
+        var pct = (est.usage != null && est.quota)
+          ? Math.min(100, est.usage / est.quota * 100) : null;
+        var last = storageMeta.lastBackup;
+        var reminder = backupReminderText();
+        var html = '<section class="card storage-card" aria-label="儲存容量">';
+        html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem">' +
+          "<h2>儲存容量</h2>" +
+          '<button type="button" class="btn" data-storage-refresh="1">重新量測</button></div>';
+        if (reminder) {
+          html += '<p class="storage-alert" role="alert">' + esc(reminder) + "</p>";
+        } else if (last) {
+          html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--accent)">✓ 上次備份：' +
+            esc(fmtBackupTime(last.at)) + "（" +
+            (last.kind === "zip"
+              ? "完整 ZIP，照片 " + last.photos + " 張、"
+              : "JSON，照片 " + last.photos + " 張、") +
+            "清單 " + last.checklist + " 項、記帳 " + last.expenses + " 筆）</p>";
+        } else {
+          html += '<p class="small dim" style="margin:0.5rem 0 0">還沒有備份紀錄；匯出完整 ZIP 存到手機檔案或雲端，就是一份保險。</p>';
+        }
+        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--accent)">' +
+          (saveState.loadedExisting
+            ? "✓ 已載入這支手機先前儲存的資料。手動清除 Safari 網站資料仍會消失，請定期匯出備份 ZIP。"
+            : "資料存在這支手機，完全關閉重開仍在；手動清除 Safari 網站資料會消失，請定期匯出備份 ZIP。") +
+          "</p>";
+        html += '<ul class="storage-rows">' +
+          "<li>我的照片 " + st.myPhotos + " 張 · 清單照片 " + st.checklistPhotos + " 張</li>" +
+          "<li>我的清單 " + checklistItemCount() + " 項 · 記帳 " + store.expenses.length +
+          " 筆 · 行程 " + STOPS.length + " 站</li>" +
+          "<li>這支手機的照片（IndexedDB 大容量區）：" + st.photoCount + " 張，約 " +
+          fmtBytes(st.photoBytes) +
+          (st.draftCount ? "；暫存草稿照片 " + st.draftCount + " 張，約 " + fmtBytes(st.draftBytes) : "") +
+          "</li>" +
+          "<li>文字資料（localStorage 小容量區，不含照片）：約 " + fmtBytes(st.textBytes) + "</li>" +
+          (est.usage != null && est.quota
+            ? "<li>瀏覽器估計這支手機已用 " + fmtBytes(est.usage) + " / 可用約 " +
+              fmtBytes(est.quota) + "（" + pct.toFixed(1) + "%）" +
+              (wishStoragePersisted === true
+                ? " · 已要求系統保留，不易被自動清除"
+                : wishStoragePersisted === false
+                  ? " · 系統未保證保留，備份更重要" : "") + "</li>"
+            : "<li>" + (est.loading || !est.at
+                ? "量測中…"
+                : "此瀏覽器不提供總容量估計，以上為各區實際量測值。") + "</li>") +
+          "</ul>";
+        if (pct != null) {
+          html += '<div class="storage-bar' + (pct >= 80 ? " bad" : "") +
+            '" role="progressbar" aria-label="儲存空間使用率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+            Math.round(pct) + '"><div style="width:' +
+            Math.min(100, Math.max(pct, pct > 0 ? 1.5 : 0)).toFixed(1) + '%"></div></div>';
+          if (pct >= 80)
+            html += '<p class="storage-alert" role="alert">手機儲存空間已用超過 80%，請先匯出完整備份，並考慮刪除不需要的照片。</p>';
+        }
+        var alerts = [];
+        if (photoMigration.pending > 0)
+          alerts.push("有 " + photoMigration.pending + " 張舊版照片副本還沒搬進大容量區（可能因瀏覽器限制）；照片仍可顯示，下次開啟會自動再試，也建議先匯出完整備份 ZIP。");
+        if (st.missing > 0 && wishPhotoLoadOk)
+          alerts.push("有 " + st.missing + " 張照片在這支手機找不到檔案（可能曾用不同開啟方式，或瀏覽器清除了本機資料）；若有備份檔（ZIP／JSON）可在下方「從備份還原」匯入。");
+        if (alerts.length)
+          html += '<div class="storage-alert" role="alert">' + alerts.map(esc).join("<br>") + "</div>";
+        html += helpDetails("storage-diag", "儲存診斷（回報問題時截圖這裡）",
+          '<ul class="storage-rows">' +
+          "<li>本次開啟時文字區（localStorage）：" +
+          (bootDiag.lsHadStore ? "有資料（清單／記帳／照片記錄共 " + bootDiag.lsUserData + " 筆）" : "無資料") + "</li>" +
+          "<li>照片區目前讀到：" + Object.keys(wishPhotoCache).length + " 張" +
+          (wishPhotoLoadOk ? "" : "（照片區讀取未完成或失敗）") + "</li>" +
+          "<li>開啟方式：" + (bootDiag.standalone ? "主畫面圖示（全螢幕）" : "Safari 分頁") +
+          "；系統儲存保護：" +
+          (wishStoragePersisted === true ? "已核准" : wishStoragePersisted === false ? "未核准" : "未知") + "</li>" +
+          "</ul>" +
+          "<p>若資料異常，請截圖這一區給維護者。</p>");
+        html += helpDetails("photo-where", "照片存在哪裡？",
+          '<p>照片本體存在這支手機的 IndexedDB 大容量區（只存一份、壓縮至最長邊 1280px，避免佔滿瀏覽器空間觸發自動清除），localStorage 小容量區只放文字（清單、記帳、記錄）。儲存保護由程式自動向瀏覽器申請，不需要另外按按鈕；未核准也不影響使用（Safari 常依使用頻率決定）。匯出備份 ZIP 存到手機檔案或雲端，則是程式之外的保險，照片越多越要定期匯出。</p>');
+        if (ui.storageMsg)
+          html += '<p class="small" style="font-weight:700;margin:0.5rem 0 0" role="status">' + esc(ui.storageMsg) + "</p>";
+        html += "</section>";
+        return html;
+      }
+      function wishPhotoDraw(source, sw, sh, maxDim, quality) {
+        var scale = Math.min(1, maxDim / Math.max(sw, sh));
+        var w = Math.max(1, Math.round(sw * scale));
+        var h = Math.max(1, Math.round(sh * scale));
+        var canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(source, 0, 0, w, h);
+        return new Promise(function (resolve, reject) {
+          if (canvas.toBlob) {
+            canvas.toBlob(function (blob) {
+              if (blob) resolve({ blob: blob, w: w, h: h });
+              else reject(new Error("照片處理失敗，請換一張再試。"));
+            }, "image/jpeg", quality);
+          } else {
+            try { resolve({ blob: dataUrlToBlob(canvas.toDataURL("image/jpeg", quality)), w: w, h: h }); }
+            catch (e) { reject(e); }
+          }
+        });
+      }
+      function processWishPhotoFile(file) {
+        if (!file) return Promise.reject(new Error("沒有選到照片"));
+        if (file.size > 30 * 1024 * 1024)
+          return Promise.reject(new Error("照片太大了，請選 30MB 以內的圖片。"));
+        function fromSource(source, sw, sh) {
+          if (!sw || !sh) throw new Error("無法讀取這張照片");
+          // Photos are kept compact (1280px, re-drawn smaller when a
+          // detailed photo still exceeds ~650KB): first-party
+          // IndexedDB quota on GitHub Pages is large, but compact
+          // photos keep backup ZIPs small and quota pressure low.
+          function fullDraw() {
+            return wishPhotoDraw(source, sw, sh, 1280, 0.78).then(function (part) {
+              if (part.blob.size <= 650 * 1024) return part;
+              return wishPhotoDraw(source, sw, sh, 1024, 0.72).then(function (p2) {
+                if (p2.blob.size <= 650 * 1024) return p2;
+                return wishPhotoDraw(source, sw, sh, 800, 0.68);
+              });
+            });
+          }
+          return Promise.all([
+            fullDraw(),
+            wishPhotoDraw(source, sw, sh, 320, 0.72)
+          ]).then(function (parts) {
+            return normalizePhoto({
+              fullBlob: parts[0].blob, thumbBlob: parts[1].blob,
+              w: parts[0].w, h: parts[0].h, createdAt: Date.now()
+            });
+          });
+        }
+        function viaImage() {
+          return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+              fromSource(img, img.naturalWidth, img.naturalHeight)
+                .then(resolve, reject)
+                .then(function () { URL.revokeObjectURL(url); });
+            };
+            img.onerror = function () {
+              URL.revokeObjectURL(url);
+              reject(new Error("無法讀取這張照片（HEIC 可能不支援），請改選 JPG／PNG，或先截圖再選截圖。"));
+            };
+            img.src = url;
+          });
+        }
+        if (window.createImageBitmap) {
+          try {
+            return createImageBitmap(file, { imageOrientation: "from-image" })
+              .then(function (bmp) {
+                return fromSource(bmp, bmp.width, bmp.height).then(function (out) {
+                  if (bmp.close) bmp.close();
+                  return out;
+                });
+              })
+              .catch(function () { return viaImage(); });
+          } catch (e) { return viaImage(); }
+        }
+        return viaImage();
+      }
+      function ensureWishPhotoInput() {
+        if (wishPhotoInput) return wishPhotoInput;
+        var input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.setAttribute("aria-label", "選擇清單照片");
+        input.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+        input.addEventListener("change", function () {
+          var file = input.files && input.files[0];
+          var target = wishPhotoTarget;
+          wishPhotoTarget = null;
+          input.value = "";
+          if (!file || !target) return;
+          ui.wishPhotoBusy = true;
+          ui.wishError = null;
+          render();
+          processWishPhotoFile(file).then(function (photo) {
+            if (target.type === "draft") {
+              var dKey = wishKey(target.stopId, target.cat);
+              // Unique draft id: on 新增 the item references this very
+              // record, so the photo is never copied a second time
+              // (the old draft+final double-write doubled the peak
+              // footprint of every photo add). A fresh id per pick
+              // also means a later pick can never overwrite a saved
+              // item's photo.
+              var draftId = "draft|" + dKey + "|" +
+                Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+              var replacedId = ui.wishDraftPhotoIds[dKey];
+              ui.wishDraftPhotos[dKey] = photo;
+              ui.wishDraftPhotoIds[dKey] = draftId;
+              ui.wishDraftPersisted[dKey] = false;
+              ui.wishNotice = "照片已選好，正在暫存到這支手機…";
+              render();
+              // Persist the draft itself (IndexedDB Blob) so closing the
+              // app before pressing 新增 does not lose the picked photo.
+              return wishPhotoPut(draftId, photo, target.stopId)
+                .then(function () {
+                  ui.wishDraftPersisted[dKey] = true;
+                  if (replacedId && replacedId !== draftId &&
+                      !referencedPhotoIds()[replacedId])
+                    wishPhotoDelete(replacedId);
+                  ui.wishPhotoBusy = false;
+                  ui.wishNotice = "照片已選好並暫存在這支手機：可不填文字，直接按「新增」加入清單；先關閉程式也不會消失。";
+                  render();
+                })
+                .catch(function () {
+                  ui.wishPhotoBusy = false;
+                  ui.wishNotice = null;
+                  ui.wishError = "照片已選好，但暫存失敗（空間可能不足）；請不要關閉程式，直接按「新增」加入清單，並到「備份」看儲存容量。";
+                  render();
+                });
+            }
+            var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
+            if (!item) { ui.wishPhotoBusy = false; render(); return null; }
+            var oldId = item.photoId || null;
+            var newId = wishPhotoNewId();
+            return wishPhotoPut(newId, photo, target.stopId).then(function () {
+              item.photoId = newId;
+              var savedOk = save();
+              ui.wishNotice = savedOk
+                ? (oldId ? "照片已更換並儲存。" : "照片已加入這個項目並儲存。")
+                : null;
+              ui.wishError = savedOk ? null
+                : "照片已存入大容量區，但文字儲存失敗；請到「備份」分頁匯出完整備份 ZIP。";
+              ui.wishPhotoBusy = false;
+              render();
+              if (oldId && oldId !== newId) wishPhotoDelete(oldId);
+            }).catch(function () {
+              // IndexedDB write failed: keep the old photo referenced;
+              // the new one stays only in memory for JSON export.
+              if (!oldId) { item.photoId = newId; save(); }
+              ui.wishError = oldId
+                ? "新照片儲存失敗，已保留原照片；請到「備份」看儲存容量，或用「備份」分頁匯出完整備份 ZIP（含照片）。"
+                : "照片已顯示，但存不進這支手機的大容量區（空間可能不足）；請先匯出完整備份 ZIP，並到「備份」看儲存容量。";
+              ui.wishPhotoBusy = false;
+              render();
+            });
+          }).catch(function (e) {
+            ui.wishPhotoBusy = false;
+            ui.wishError = (e && e.message) ? e.message : "照片處理失敗，請換一張再試。";
+            render();
+          });
+        });
+        document.body.appendChild(input);
+        wishPhotoInput = input;
+        return input;
+      }
+      function pickWishPhoto(target) {
+        wishPhotoTarget = target;
+        var input = ensureWishPhotoInput();
+        input.value = "";
+        input.click();
+      }
+
+      // ---- 我的照片 upload/delete (per stop, MVP UserPhotosSection) ----
+      var myPhotoInput = null;
+      var myPhotoTarget = null;
+      function pickMyPhotos(stopId, useCamera) {
+        if (ui.simEnabled) {
+          ui.myPhotoMsg[stopId] = "模擬模式中不能上傳照片；先在「資訊」結束模擬。";
+          renderKeepScroll();
+          return;
+        }
+        myPhotoTarget = { stopId: stopId };
+        if (!myPhotoInput) {
+          myPhotoInput = document.createElement("input");
+          myPhotoInput.type = "file";
+          myPhotoInput.accept = "image/*";
+          myPhotoInput.setAttribute("aria-label", "選擇我的照片");
+          myPhotoInput.style.cssText =
+            "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+          myPhotoInput.addEventListener("change", function () {
+            var files = Array.prototype.slice.call(myPhotoInput.files || []);
+            var target = myPhotoTarget;
+            myPhotoTarget = null;
+            myPhotoInput.value = "";
+            if (!files.length || !target) return;
+            addMyPhotos(target.stopId, files);
+          });
+          document.body.appendChild(myPhotoInput);
+        }
+        myPhotoInput.multiple = !useCamera;
+        if (useCamera) myPhotoInput.setAttribute("capture", "environment");
+        else myPhotoInput.removeAttribute("capture");
+        myPhotoInput.value = "";
+        myPhotoInput.click();
+      }
+      function addMyPhotos(stopId, files) {
+        var caption = (ui.myPhotoCaptions[stopId] || "").trim();
+        if (caption) {
+          var hits = sensitiveLabelsIn([caption]);
+          if (hits.length) {
+            ui.myPhotoMsg[stopId] = "照片說明看起來含有" + hits.join("、") +
+              "，這支手機的資料任何拿到連結的人都可能看到；請改掉再上傳。";
+            renderKeepScroll();
+            return;
+          }
+        }
+        ui.myPhotoBusy = true;
+        ui.myPhotoMsg[stopId] = "照片處理中…";
+        renderKeepScroll();
+        var added = 0, failed = 0;
+        var chain = Promise.resolve();
+        files.forEach(function (file) {
+          chain = chain.then(function () {
+            return processWishPhotoFile(file).then(function (photo) {
+              var photoId = wishPhotoNewId();
+              return wishPhotoPut(photoId, photo, stopId).then(function () {
+                store.myPhotos.push({
+                  id: "mp-" + Date.now().toString(36) + "-" +
+                    Math.random().toString(36).slice(2, 8),
+                  stopId: stopId, caption: caption,
+                  createdAt: Date.now(), photoId: photoId
+                });
+                added++;
+              });
+            }).catch(function () { failed++; });
+          });
+        });
+        chain.then(function () {
+          ui.myPhotoBusy = false;
+          var savedOk = save();
+          ui.myPhotoMsg[stopId] =
+            (added ? "已加入 " + added + " 張照片，存在這支手機。" : "") +
+            (failed ? "有 " + failed + " 張處理失敗（HEIC 可能不支援，請改選 JPG／PNG，或先截圖再選截圖）。" : "") +
+            (!savedOk ? "文字儲存失敗，請到「備份」匯出完整備份 ZIP。" : "");
+          if (added) ui.myPhotoCaptions[stopId] = "";
+          renderKeepScroll();
+        });
+      }
+      function deleteMyPhoto(stopId, id) {
+        if (ui.simEnabled) {
+          ui.myPhotoMsg[stopId] = "模擬模式中不能刪除照片；先在「資訊」結束模擬。";
+          renderKeepScroll();
+          return;
+        }
+        var target = (store.myPhotos || []).filter(function (p) { return p.id === id; })[0];
+        if (!target) return;
+        store.myPhotos = store.myPhotos.filter(function (p) { return p.id !== id; });
+        save();
+        if (target.photoId) wishPhotoDelete(target.photoId);
+        ui.myPhotoConfirmDelete = null;
+        if (ui.myPhotoExpanded === id) ui.myPhotoExpanded = null;
+        ui.myPhotoMsg[stopId] = "已刪除這張照片。";
+        renderKeepScroll();
+      }
+      function renderMyPhotos(s) {
+        var photos = myPhotosOf(s.id);
+        var html = '<div class="myphotos" aria-label="我的照片">';
+        html += '<div class="myphotos-head"><h3>我的照片</h3>' +
+          '<span class="badge-fixed">' + photos.length + " 張</span></div>";
+        if (photos.length) {
+          html += '<div class="myphotos-grid">';
+          photos.forEach(function (p) {
+            var entry = wishPhotoCache[p.photoId];
+            var src = entry ? (entry.thumb || entry.full) : null;
+            html += '<button type="button" class="myphotos-thumb" data-myphoto-expand="' +
+              esc(p.id) + '" data-stop-id="' + esc(s.id) + '" aria-label="' +
+              esc(p.caption || s.title) + '">';
+            html += src
+              ? '<img src="' + esc(src) + '" alt="' + esc(p.caption || s.title) + '" />'
+              : '<span class="small dim">照片載入中</span>';
+            html += "</button>";
+          });
+          html += "</div>";
+          var expanded = photos.filter(function (p) {
+            return p.id === ui.myPhotoExpanded;
+          })[0];
+          if (expanded) {
+            var eEntry = wishPhotoCache[expanded.photoId];
+            html += '<div class="myphotos-expanded">';
+            if (eEntry && eEntry.full)
+              html += '<img src="' + esc(eEntry.full) + '" alt="' +
+                esc(expanded.caption || s.title) + '" />';
+            html += '<p class="small dim" style="margin:0.25rem 0 0">' +
+              (expanded.caption ? esc(expanded.caption) + " · " : "") +
+              esc(fmtDateTime(expanded.createdAt)) + "</p>";
+            if (ui.myPhotoConfirmDelete === expanded.id) {
+              html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700">確定刪除這張照片？刪除後無法復原（除非有備份）。</p>' +
+                '<div class="btnrow">' +
+                '<button type="button" class="btn danger" data-myphoto-delete="' +
+                esc(expanded.id) + '" data-stop-id="' + esc(s.id) + '">確定刪除</button>' +
+                '<button type="button" class="btn" data-myphoto-delete-cancel="1">取消</button></div>';
+            } else {
+              html += '<div class="btnrow"><button type="button" class="btn danger" ' +
+                'data-myphoto-delete-ask="' + esc(expanded.id) + '">刪除這張照片</button></div>';
+            }
+            html += "</div>";
+          }
+        }
+        html += '<label class="field" style="margin-top:0.5rem">照片說明（可空，套用到這批上傳）' +
+          '<input type="text" class="input" maxlength="100" data-myphoto-caption="' +
+          esc(s.id) + '" placeholder="例如：孩子在心形岩前" value="' +
+          esc(ui.myPhotoCaptions[s.id] || "") + '" /></label>';
+        html += '<div class="btnrow">' +
+          '<button type="button" class="btn primary" data-myphoto-camera="' + esc(s.id) + '"' +
+          (ui.myPhotoBusy ? " disabled" : "") + ">拍照上傳</button>" +
+          '<button type="button" class="btn" data-myphoto-album="' + esc(s.id) + '"' +
+          (ui.myPhotoBusy ? " disabled" : "") + ">從相簿選照片</button></div>";
+        if (ui.myPhotoMsg[s.id])
+          html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" role="status">' +
+            esc(ui.myPhotoMsg[s.id]) + "</p>";
+        html += "</div>";
+        return html;
+      }
+
+      // Late warnings, same rules as the MVP version: fixed stops warn
+      // on earliest reachable arrival vs the meeting deadline; deadline
+      // stops warn on projected arrival/departure vs the deadline.
+      // A departed stop no longer warns; an actual late arrival warns
+      // while the visit is open.
+      function warningsFor(stops) {
+        var warnings = {};
+        if (!stops.length) return warnings;
+        var sched = scheduleForDay(stops[0].day);
+        var active = stops.filter(function (s) { return !isSkipped(s); });
+        active.forEach(function (s, i) {
+          var kind = s.deadlineMin != null ? (s.deadlineKind || "arrive")
+            : s.fixed ? "arrive" : null;
+          var limit = s.deadlineMin != null ? s.deadlineMin
+            : s.fixed ? s.startMin : null;
+          if (kind == null || limit == null) return;
+          var actual = actualMinOf(s);
+          if (actual.departure != null) return;
+          var sc = sched[s.id] || {};
+          var prev = i > 0 ? active[i - 1] : null;
+          var limitLabel = (s.fixed && s.deadlineMin != null)
+            ? "集合時間 " + fmt(limit)
+            : s.fixed ? "固定時間 " + fmt(limit)
+            : fmt(limit) + " 前" + (kind === "depart" ? "離開" : "抵達") + "的期限";
+          if (kind === "depart") {
+            var projected = sc.end != null ? sc.end
+              : (s.endMin != null ? s.endMin : s.startMin);
+            if (projected > limit)
+              warnings[s.id] = "依目前推算，預估 " + fmt(projected) + " 才離開，比" +
+                limitLabel + "晚 " + (projected - limit) + " 分！請提早完成退房／離開。";
+            return;
+          }
+          if (actual.arrival != null) {
+            if (actual.arrival > limit)
+              warnings[s.id] = "實際 " + fmt(actual.arrival) + " 才抵達，比" +
+                limitLabel + "晚 " + (actual.arrival - limit) + " 分！後續行程請留意順延。";
+            return;
+          }
+          var candidates = [];
+          if (sc.earliestArrival != null) candidates.push(sc.earliestArrival);
+          if (!s.fixed) candidates.push(sc.start != null ? sc.start : s.startMin);
+          if (!candidates.length) return;
+          var proj = Math.max.apply(null, candidates);
+          if (proj > limit) {
+            warnings[s.id] = "依目前推算，預估 " + fmt(proj) + " 才抵達，比" +
+              limitLabel + "晚 " + (proj - limit) + " 分！" +
+              (prev
+                ? "最晚 " + fmt(limit - (prev.travelMin || 0)) +
+                  " 要從「" + prev.title + "」出發。"
+                : "後續行程會順延。");
+          }
+        });
+        return warnings;
+      }
+
+      var app = document.getElementById("app");
+
+      // ---- exchange rate (multi-source, client-side) ----
+      // Tried in order; each is CORS-open and needs no key. A single
+      // source failing on one phone/network (e.g. Safari "Load failed")
+      // must not leave the page without a rate: fall through to the next
+      // source, and finally to the last stored / built-in default rate.
+      var RATE_SOURCES = [
+        {
+          source: "frankfurter",
+          url: "https://api.frankfurter.dev/v2/rate/JPY/TWD",
+          parse: function (d) {
+            return d && typeof d.rate === "number" && d.date
+              ? { rate: d.rate, date: String(d.date).slice(0, 10) } : null;
+          }
+        },
+        {
+          source: "erapi",
+          url: "https://open.er-api.com/v6/latest/JPY",
+          parse: function (d) {
+            var r = d && d.rates ? Number(d.rates.TWD) : NaN;
+            if (!(r > 0)) return null;
+            var date = d.time_last_update_unix
+              ? new Date(d.time_last_update_unix * 1000).toISOString().slice(0, 10) : "";
+            return { rate: r, date: date };
+          }
+        },
+        {
+          source: "currencyapi",
+          url: "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/jpy.json",
+          parse: function (d) {
+            var r = d && d.jpy ? Number(d.jpy.twd) : NaN;
+            return r > 0 ? { rate: r, date: d.date ? String(d.date).slice(0, 10) : "" } : null;
+          }
+        }
+      ];
+      function fetchRateFrom(src) {
+        var opts = { cache: "no-store", credentials: "omit" };
+        var timer = null;
+        if (typeof AbortController !== "undefined") {
+          var ctrl = new AbortController();
+          opts.signal = ctrl.signal;
+          timer = setTimeout(function () { ctrl.abort(); }, 6000);
+        }
+        return fetch(src.url, opts)
+          .then(function (res) {
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            var parsed = src.parse(data);
+            // Sanity range rejects inverted/garbage payloads (JPY->TWD ~0.2).
+            if (!parsed || !(parsed.rate > 0.01 && parsed.rate < 2))
+              throw new Error("bad payload");
+            return { rate: parsed.rate, date: parsed.date, source: src.source };
+          })
+          .then(function (v) { if (timer) clearTimeout(timer); return v; },
+                function (e) { if (timer) clearTimeout(timer); throw e; });
+      }
+      // No manual "更新匯率" button: entering the 記帳 tab refreshes the
+      // rate automatically (auto=true). Auto refresh never overrides a
+      // manual rate and stays silent in simulation mode. Returns true
+      // when a refresh started (and already rendered), so callers do not
+      // render twice.
+      function refreshRate(auto) {
+        if (ui.simEnabled) {
+          if (!auto) { ui.moneyError = SIM_BLOCK_MSG; render(); }
+          return false;
+        }
+        if (auto && store.manualRate) return false;
+        if (ui.rateRefreshing) return false;
+        ui.rateRefreshing = true;
+        render();
+        var chain = Promise.reject(new Error("start"));
+        RATE_SOURCES.forEach(function (src) {
+          chain = chain.catch(function () { return fetchRateFrom(src); });
+        });
+        chain
+          .then(function (got) {
+            store.rate = got;
+            ui.rateError = null;
+            save();
+          })
+          .catch(function () {
+            // Keep whatever currentRate() falls back to; explain in plain
+            // words instead of surfacing a raw browser error.
+            ui.rateError = store.rate
+              ? "目前連不上匯率來源，沿用上次匯率；稍後再點一次「記帳」會自動重試，或輸入手動匯率。"
+              : "目前連不上匯率來源，先用內建參考匯率換算；稍後再點一次「記帳」會自動重試，或輸入手動匯率。";
+          })
+          .then(function () {
+            ui.rateRefreshing = false;
+            // The refresh runs in the background while the user may
+            // already be typing an amount/note; keep their focus and
+            // caret instead of dropping the keyboard on re-render.
+            var ae = document.activeElement;
+            var fid = ae && ae.id ? ae.id : null;
+            var selStart = null, selEnd = null;
+            try { selStart = ae.selectionStart; selEnd = ae.selectionEnd; } catch (e) {}
+            render();
+            if (fid) {
+              var el = document.getElementById(fid);
+              if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
+                try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+                if (selStart != null) {
+                  try { el.setSelectionRange(selStart, selEnd); } catch (e) {}
+                }
+              }
+            }
+          });
+        return true;
+      }
+      function maybeRefreshOnOpen() {
+        if (store.manualRate) return;
+        var stale = !store.rate || !store.rate.date ||
+          (Date.now() - new Date(store.rate.date + "T00:00:00").getTime() > 36 * 3600 * 1000);
+        if (stale) refreshRate(true);
+      }
+
+      // ---- FunPASS / medical info (from itinerary document images) ----
+      var FUNPASS_TICKETS = [
+        "美麗海水族館（超值系列不包含）", "古宇利海洋塔", "沖繩水果樂園", "名護鳳梨園",
+        "名護動植物園", "DINO恐龍園亞熱帶森林", "琉球村", "東南植物樂園",
+        "沖繩世界（玉泉洞）", "沖繩兒童王國", "DMM水族館", "沖繩Triple Marine",
+        "沖繩首里城公園", "萬座毛", "勝連城跡", "沖繩南城南條飯店"
+      ];
+      var FUNPASS_FOOD = [
+        "古宇利島うみんちゅ Seafood", "燒肉どうらく", "回転寿司北海素材", "WaGyu-Cafe KAPUKA",
+        "Hawaiian-Cafe KAPUKA", "牛骨琉球", "Blue Seal（北谷店）", "Duc Mom",
+        "Blue Seal（豐崎店）", "Zootons漢堡（那霸店）", "MIL COMIDAS", "VAMOS",
+        "Zootons漢堡（首里店）", "Yanbaru Gelato and Macaron", "Shop La Vous",
+        "琉球村（餐飲）", "東南植物樂園（餐飲）", "沖繩世界（餐飲）",
+        "Yanbaru Gelato Aeon Mall Okinawa Rycom（來客夢內）", "Yanbaru Gelato iias",
+        "Yanbaru Gelato Daisekirinzan", "Yanbaru Gelato Urasoe Parco City",
+        "Yanbaru Gelato HANASAKI MARCHE", "Cafe R", "本部水產",
+        "Blue Seal（名護店）", "Blue Seal（牧港本店）"
+      ];
+      var FUNPASS_SHOP = [
+        "Marine Club UMI", "唐吉訶德（宜野灣店）", "DEGU藥妝", "札幌藥妝（國際通）",
+        "唐吉訶德（國際通大道店）", "御菓子御殿", "Dreamレンタカー租車", "牧志下町屋台村",
+        "沖繩國際通物產公社", "Washita Shop", "沖繩行腳租車", "完美行（機場取貨）",
+        "drug eleven（免稅店鋪適用）", "Alpen（全店鋪適用）", "iias",
+        "沖繩DTS租車", "Kojima X Bic Camera（免稅店鋪適用）"
+      ];
+      // Keywords marking a FunPASS list item as part of this itinerary
+      // (same as MVP; the Don Quijote dinners are the Tsubogawa store in
+      // the hotel building, not the Kokusai-dori store in the list).
+      var FUNPASS_ITINERARY_KEYS = ["古宇利海洋塔", "名護鳳梨園", "沖繩世界", "首里城"];
+      var HOSPITALS = [
+        { group: "北部（本部・古宇利・名護一帶）", items: [
+          { name: "沖繩県立北部病院", area: "名護近郊", tel: "0980-52-2719", h24: true,
+            note: "北部地區 24 小時急診醫院（第 1–2 天在本部町、古宇利一帶時最近）。", nav: "沖縄県立北部病院" },
+          { name: "北部地区医師会病院", area: "名護近郊", tel: "0980-54-1111", h24: true,
+            note: "24 小時急診醫院。", nav: "北部地区医師会病院" }
+        ]},
+        { group: "中部（伊計島・來客夢一帶）", items: [
+          { name: "德洲会病院", area: "北谷・北中城（來客夢對面）", tel: "098-932-1110", h24: true,
+            note: "24 小時急診醫院，永旺夢樂城沖繩來客夢對面。", nav: "中部徳洲会病院" }
+        ]},
+        { group: "那霸（飯店・南部行程）", items: [
+          { name: "沖繩協同病院", area: "那霸近郊", tel: "098-853-1200", h24: true,
+            note: "那霸一帶 24 小時急診醫院。", nav: "沖縄協同病院" },
+          { name: "又吉小児科", area: "那霸市區・小兒科", tel: "098-861-5110",
+            note: "12 歲以下 OK。上午 09:00–13:00、下午 15:00–18:00；週日休息。", nav: "又吉小児科 那覇" },
+          { name: "宮城小児科", area: "那霸市區・小兒科", tel: "098-863-8811",
+            note: "上午 09:30–12:00、下午 14:00–18:00；週六 09:30–12:00；週日、國定假日休診。", nav: "宮城小児科 那覇" },
+          { name: "赤嶺耳鼻喉科", area: "那霸市區・耳鼻喉科", tel: "098-858-5678", lang: "中文醫生",
+            note: "有會說中文的日本醫生；12 歲以下不受理。每天 09:00–19:00、週日 09:00–12:30；週四休息、國定假日休診。", nav: "赤嶺耳鼻咽喉科 那覇" },
+          { name: "ひろ耳鼻科・皮膚科・形成外科", area: "那霸市區・耳鼻科／皮膚科", tel: "098-861-1010",
+            note: "每天 09:00–12:00、14:30–18:00；週六 09:00–13:00；週日、國定假日休診。", nav: "ひろ耳鼻科皮膚科形成外科 那覇" }
+        ]}
+      ];
+      var PHRASES_COMMON = [
+        ["薬を買いたいです", "在藥局想要買藥時"],
+        ["病院を探しています", "請人幫忙找醫院時"],
+        ["受診したいです", "在醫院掛號看診時"],
+        ["診断書が欲しいです", "請醫生開診斷書時"],
+        ["〜に行きたいです", "跟計程車司機說「請帶我去〜」"]
+      ];
+      var PHRASES = [
+        ["熱がある", "發燒"], ["鼻づまり", "鼻塞"], ["頭痛", "頭痛"], ["寒気がする", "發冷"],
+        ["喉が痛い", "喉嚨痛"], ["痰が出る", "有痰"], ["咳が出る", "咳嗽"], ["耳が詰まる", "耳朵塞住"],
+        ["下痢", "拉肚子"], ["お腹が痛い", "肚子痛"], ["血が出る", "流血"], ["吐いた", "吐了"],
+        ["ぶつかった", "撞到"], ["ケガをした", "受傷"], ["転んだ", "摔倒"], ["火傷した", "燙傷"],
+        ["かぶれた", "起疹子"], ["虫に刺された", "被蟲咬"], ["痺れた", "麻麻的"], ["痛みがある", "感到疼痛"]
+      ];
+
+      function infoImage(src, caption, alt) {
+        return '<figure class="info-photo"><button type="button" data-zoom="' + esc(src) +
+          '" data-zoom-title="' + esc(caption) + '" aria-label="放大圖片：' + esc(caption) + '">' +
+          '<img src="' + esc(src) + '" alt="' + esc(alt) + '" loading="lazy" decoding="async"></button>' +
+          "<figcaption>" + esc(caption) + " · 取自行程檔</figcaption></figure>";
+      }
+      function telHref(tel) { return "tel:+81" + tel.replace(/^0/, "").replace(/-/g, ""); }
+      function hospNavUrl(h) {
+        return "https://www.google.com/maps/dir/?api=1&destination=" +
+          encodeURIComponent(h.nav) + "&travelmode=driving";
+      }
+
+      function renderInfo() {
+        var html = "";
+        // Storage capacity / backup live only in the 備份 tab (MVP layout);
+        // 資訊 keeps reference info only.
+        // FunPASS
+        html += '<h2 class="info-h">沖繩 FunPASS 適用範圍</h2>';
+        html += '<p class="small" style="margin:0.5rem 0 0"><strong>出發前 28 天買五合一方案</strong>；超值系列不含美麗海水族館門票。</p>';
+        html += helpDetails("funpass-notes", "FunPASS 購買與使用注意事項",
+          '<p>記得<strong>出發前 28 天買沖繩 FunPASS 五合一方案</strong>，效期為預訂後 28 天內有效。' +
+          '注意：<strong>FunPASS 超值系列不包含美麗海水族館門票</strong>。適用店家與優惠內容可能變動，使用前請以官方公告為準：' +
+          '<a href="https://okinawa.funpass.app/" target="_blank" rel="noopener noreferrer">okinawa.funpass.app</a></p>');
+        html += infoImage("assets/funpass-map.png", "OKINAWA FunPASS 好好玩沖繩護照使用地圖",
+          "FunPASS 使用地圖：景點門票、美食餐飲、購物折扣適用位置總覽");
+        html += '<h3 class="info-sub">本行程會用到的</h3>';
+        html += '<ul class="per-stop">';
+        STOPS.filter(function (st) { return st.funpass; }).forEach(function (st) {
+          html += "<li><span>" + esc(st.day.slice(5).replace("-", "/")) + " " + fmt(st.startMin) + " " +
+            esc(st.title) + '</span><span class="small dim">' + esc(st.funpass) + "</span></li>";
+        });
+        html += "</ul>";
+        html += '<label class="field" style="margin-top:0.75rem">搜尋 FunPASS 適用店家' +
+          '<input class="input" type="search" data-funpass-search="1" placeholder="例如：唐吉訶德、Blue Seal" value="' +
+          esc(ui.funpassQuery || "") + '" aria-label="搜尋 FunPASS 適用店家"></label>';
+        var fq = (ui.funpassQuery || "").trim().toLowerCase();
+        function funpassList(items) {
+          var shown = items.filter(function (t) {
+            return !fq || t.toLowerCase().indexOf(fq) >= 0;
+          });
+          if (!shown.length)
+            return '<p class="small dim" style="margin:0.5rem 0 0">沒有符合「' +
+              esc(ui.funpassQuery) + '」的店家。</p>';
+          var out = '<ol class="info-list">';
+          shown.forEach(function (t) {
+            var hit = FUNPASS_ITINERARY_KEYS.some(function (k) {
+              return t.indexOf(k) >= 0;
+            });
+            out += '<li' + (hit ? ' class="hit"' : "") + ">" + esc(t) +
+              (hit ? ' <span class="badge-fixed">本行程有排</span>' : "") + "</li>";
+          });
+          return out + "</ol>";
+        }
+        html += helpDetails("funpass-tickets",
+          "景點門票（" + FUNPASS_TICKETS.length + " 項）", funpassList(FUNPASS_TICKETS));
+        html += helpDetails("funpass-food",
+          "美食餐飲（" + FUNPASS_FOOD.length + " 處）", funpassList(FUNPASS_FOOD));
+        html += helpDetails("funpass-shop",
+          "購物折扣（" + FUNPASS_SHOP.length + " 處）", funpassList(FUNPASS_SHOP));
+
+        // Medical
+        html += '<h2 class="info-h">醫療資訊・緊急求助</h2>';
+        html += '<p class="small" style="margin:0.5rem 0 0">緊急先撥 <strong>119</strong>（救護車／消防）；交通事故／治安撥 <strong>110</strong>（警察）。就醫前請先電話確認。</p>';
+        html += helpDetails("hospital-notes", "醫院清單使用說明",
+          '<p>以下醫院依行程區域分組，點「撥打電話」可直接打，點「Google 導航」開路線。診療時間整理自行程檔圖卡，可能變動，就醫前請先電話確認。</p>');
+        html += '<div class="emergency-row">' +
+          '<a href="tel:119"><span class="num mono">119</span>救護車・消防</a>' +
+          '<a class="police" href="tel:110"><span class="num mono">110</span>警察</a></div>';
+        HOSPITALS.forEach(function (g) {
+          html += '<h3 class="info-sub">' + esc(g.group) + "</h3>";
+          g.items.forEach(function (h) {
+            html += '<article class="hosp-card"><div class="hosp-head"><div>' +
+              '<p class="hosp-name">' + esc(h.name) + '</p><p class="hosp-area">' + esc(h.area) + "</p></div>";
+            if (h.h24) html += '<span class="badge-24h">24 小時急診</span>';
+            else if (h.lang) html += '<span class="badge-lang">' + esc(h.lang) + "</span>";
+            html += '</div><p class="hosp-note">' + esc(h.note) + "</p>";
+            html += '<div class="btnrow"><a class="btn primary" href="' + telHref(h.tel) + '">撥打 ' + esc(h.tel) + "</a>" +
+              '<a class="btn" href="' + esc(hospNavUrl(h)) + '" target="_blank" rel="noopener noreferrer">Google 導航</a></div>';
+            html += "</article>";
+          });
+        });
+        html += infoImage("assets/hospitals.png", "沖繩就醫圖卡（醫院電話與診療時間）",
+          "沖繩醫院圖卡：協同病院、德洲会病院、北部病院等電話與診療時間");
+
+        // Symptoms
+        html += '<h2 class="info-h">症狀說明・日文指認卡</h2>';
+        html += '<p class="small" style="margin:0.5rem 0 0">點卡片放大日文，拿給醫生、藥師或路人看。</p>';
+        html += '<div class="phrase-common">';
+        PHRASES_COMMON.forEach(function (ph) {
+          html += '<button type="button" class="phrase-card" data-phrase-jp="' + esc(ph[0]) +
+            '" data-phrase-zh="' + esc(ph[1]) + '"><span class="jp">' + esc(ph[0]) +
+            '</span><span class="zh">' + esc(ph[1]) + "</span></button>";
+        });
+        html += '</div><div class="phrase-grid">';
+        PHRASES.forEach(function (ph) {
+          html += '<button type="button" class="phrase-card" data-phrase-jp="' + esc(ph[0]) +
+            '" data-phrase-zh="' + esc(ph[1]) + '"><span class="jp">' + esc(ph[0]) +
+            '</span><span class="zh">' + esc(ph[1]) + "</span></button>";
+        });
+        html += "</div>";
+        html += '<p class="small dim" style="margin:0.75rem 0 0">搭計程車時：司機先生，請帶我去＿＿。→「＿＿に行きたいです。」</p>';
+        html += infoImage("assets/symptoms.png", "症狀說明圖卡（日文／中文對照）",
+          "症狀說明圖卡：發燒、鼻塞、頭痛等日文說法對照");
+
+        // Home-screen install + offline (GitHub Pages first-party site)
+        html += '<h2 class="info-h">放到主畫面，快速開啟</h2>';
+        html += '<p class="small" style="margin:0.5rem 0 0">用 Safari「分享 → 加入主畫面」即可，之後點圖示全螢幕開啟。</p>';
+        html += helpDetails("home-screen-steps", "加入主畫面步驟與離線說明",
+          '<ol class="info-list">' +
+          '<li>用 iPhone Safari 開啟本頁網址。</li>' +
+          '<li>點下方「分享」按鈕，選「加入主畫面」。</li>' +
+          '<li>名稱改成「沖繩行程」，點「加入」。</li>' +
+          '<li>之後點主畫面圖示開啟；資料存在這支手機，完全關閉重開仍在。</li>' +
+          "</ol>" +
+          '<p>離線：第一次連網開啟後，程式會把行程、照片與圖卡快取到手機，之後沒網路也能開啟（地圖底圖與匯率更新需要網路，離線時顯示快取或內建參考值）。請勿清除 Safari 網站資料，清除後本機清單、記帳與照片會消失；請定期在「備份」分頁匯出完整備份 ZIP，換手機或清資料後可在「備份」分頁「從備份還原」救回。兩支手機的資料不互相同步，各存各的。本頁是公開網站，任何拿到網址的人都能看到行程；程式內未放訂位代號、座位、預約編號等敏感資料，也請勿自行輸入。</p>');
+
+        // Sensitive-data warning
+        html += '<h2 class="info-h">敏感資料警示</h2>';
+        html += '<p class="small" style="margin:0.5rem 0 0">清單與記帳備註請勿存訂位代號、護照、電話、Email 等敏感資料。</p>';
+        html += helpDetails("sensitive-how", "敏感資料偵測說明",
+          '<p>在「我的清單」（含照片說明）、清單編輯與記帳備註輸入文字時，程式會檢查是否像 Email、電話、護照／身分證字號、信用卡號、訂位／預約代號，或敏感關鍵字旁邊的代碼；偵測到會跳出警示，你可以取消回去修改，或仍要儲存。價格、時間、MapCode 等一般旅遊數字不會觸發。</p>' +
+          '<p>提醒：偵測是格式比對，可能誤判也可能漏掉，照片裡的文字更偵測不到。訂位代號、護照、電話、Email 等請不要存進本程式，改存 iPhone「備忘錄」上鎖或 Apple Wallet；匯入備份時若內容含疑似敏感資料，確認畫面也會提醒。</p>');
+
+        // Simulation / test mode: kept for pre-trip rehearsal but collapsed
+        // to one summary row by default (open state via ui.helpOpen, seeded
+        // open when a simulation starts so 結束模擬 stays reachable).
+        html += '<details class="help-details help-section" data-help-key="sim-section"' +
+          (ui.helpOpen["sim-section"] ? " open" : "") +
+          '><summary><h2>模擬模式（出發前演練）</h2>' +
+          (ui.simEnabled ? '<span class="sim-on">模擬中</span>' : "") + "</summary>";
+        html += '<p class="small" style="margin:0.5rem 0 0">出發前演練用；模擬記錄與真實記錄完全分開。</p>';
+        html += helpDetails("sim-how", "模擬演練說明",
+          '<p>出發前先在沙發上演練：設定一個假想的日本時間後，「現在」頁與每站的「我到了／我離開了」按鈕會解鎖，延誤調整、略過此站、固定／期限時間紅字警示都能實際操作。' +
+          '<strong>模擬記錄與真實記錄完全分開</strong>，只存在這次開啟的記憶體，重新整理頁面就清除；模擬時間會隨真實時間往前走。模擬中記帳、清單、照片、匯入與定位設定會被擋下，不會寫入真實資料。若不小心在一般模式按了「我到了／我離開了」，用下方「一鍵恢復原狀」一次清除，不用逐站處理。</p>');
+        html += '<label class="field">假想日本時間<input class="input" type="datetime-local" id="sim-datetime" value="' +
+          esc(ui.simInput) + '" aria-label="模擬日本時間"></label>';
+        html += '<div class="btnrow">' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-13T10:00">4/13 10:00 古宇利</button>' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-14T14:35">4/14 14:35 玻璃船前</button>' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-16T09:30">4/16 09:30 首里城</button></div>';
+        html += '<div class="btnrow">' +
+          (ui.simEnabled
+            ? '<button type="button" class="btn primary" data-sim-start="1">套用上方時間重新演練</button>' +
+              '<button type="button" class="btn warn-btn" data-sim-exit="1">結束模擬，回到真實時間</button>' +
+              '<button type="button" class="btn" data-sim-clear="1">清除模擬記錄並重設計時</button>'
+            : '<button type="button" class="btn primary" data-sim-start="1">啟用模擬並到「現在」頁</button>') +
+          "</div>";
+        if (ui.simNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.simNotice) + "</p>";
+        if (ui.simEnabled) {
+          var simCount = Object.keys(ui.simVisits).length;
+          html += '<p class="small dim" style="margin:0.5rem 0 0">目前模擬時間 ' +
+            esc(effectiveTodayStr()) + " " + jstTime(new Date(nowMs())) +
+            "，模擬抵達／離開記錄 " + simCount + " 站。</p>";
+        }
+        html += "</details>";
+
+        // One-tap reset — same scopes and two-step confirmation as MVP.
+        var rc = resetCounts();
+        html += '<h2 class="info-h">一鍵恢復原狀</h2>';
+        html += helpDetails("reset-how", "恢復範圍說明",
+          '<p>在一般模式按了「我到了／我離開了」、延誤順延或略過站點，不必逐站清除，在這裡一鍵回到原定行程。模擬模式的記錄本來就不會寫入真實資料，結束模擬即消失；這裡清的是真實記錄。行程內容本身（站點、時間、MapCode、電話）與每站「我的照片」（目前 ' +
+          rc.myPhotos + ' 張）永遠保留。</p>');
+        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" aria-live="polite">目前狀態：' +
+          rc.visits + " 站有實際抵達／離開記錄、" + rc.delayDays + " 天有延誤、" +
+          rc.skipped + " 站被略過；清單 " + rc.wishlist + " 項、記帳 " +
+          rc.expenses + " 筆。</p>";
+        html += '<div class="btnrow" style="flex-direction:column;align-items:stretch">' +
+          '<button type="button" class="btn primary" data-reset-trip="1">一鍵恢復行程時間原狀（保留清單・記帳・照片）</button>' +
+          '<button type="button" class="btn danger" data-reset-all="1">全部重置（含清單與記帳，照片保留）</button></div>';
+        if (ui.resetNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">✓ ' + esc(ui.resetNotice) + "</p>";
+        if (resetUndoSnapshot)
+          html += '<div class="btnrow"><button type="button" class="btn" data-reset-undo="1">復原上次「恢復行程時間原狀」前的記錄（本次開啟期間有效）</button></div>';
+        var resetScope = ui.resetConfirmTrip ? "schedule"
+          : ui.resetConfirmFull ? "all" : null;
+        if (resetScope) {
+          var scheduleLines = [
+            "清除全部站點的實際抵達／離開記錄（目前 " + rc.visits + " 站有記錄）",
+            "清除全部延誤順延（目前 " + rc.delayDays + " 天有延誤），行程時間回到原定",
+            "取消全部「略過此站」（目前 " + rc.skipped + " 站）",
+            "清除自動定位的首次發現／最後在範圍內與待確認提示，並結束模擬模式"
+          ];
+          html += '<div class="geo-notice" role="alertdialog" aria-label="' +
+            (resetScope === "schedule" ? "恢復行程時間原狀？" : "全部重置？") + '">';
+          if (ui.resetStep === 1) {
+            html += "<strong>" + (resetScope === "schedule"
+              ? "恢復行程時間原狀？" : "全部重置？") + "</strong><p style=\"margin:0.5rem 0 0\">將會：</p><ul style=\"margin:0.25rem 0 0;padding-left:1.25rem\">";
+            scheduleLines.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+            if (resetScope === "all") {
+              html += "<li><strong>另外刪除全部「我的清單」項目（目前 " + rc.wishlist +
+                " 項，含清單附的照片）</strong></li>";
+              html += "<li><strong>另外刪除全部記帳（目前 " + rc.expenses + " 筆）</strong></li>";
+            }
+            html += "</ul><p style=\"margin:0.5rem 0 0\">" + (resetScope === "schedule"
+              ? "保留：我的清單、記帳、每站照片、行程內容。"
+              : "保留：每站「我的照片」與行程內容；清單附的照片會隨清單項目一起刪除。") + "</p>";
+            html += '<p style="margin:0.5rem 0 0;font-weight:700">' + (resetScope === "schedule"
+              ? "清除後，本次開啟期間可在本頁按「復原」把記錄放回來；關閉程式後就無法復原。若這些是真實旅程記錄，請先到「備份」分頁匯出備份再清除。"
+              : "全部重置無法復原。若這些是真實旅程記錄，請先到「備份」分頁匯出備份再清除。") + "</p>";
+            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
+              '<button type="button" class="btn danger" data-reset-next="1">我了解，繼續</button></div>';
+          } else {
+            html += "<strong>最後確認</strong><p style=\"margin:0.5rem 0 0\">" +
+              (resetScope === "schedule"
+                ? "確定要清除 " + rc.visits + " 站實際抵達／離開、" + rc.delayDays +
+                  " 天延誤與 " + rc.skipped + " 站略過標記，回到原定行程時間嗎？清單、記帳與照片保留。清除後本次開啟期間可復原。"
+                : "確定要全部重置嗎？除了行程時間記錄，還會刪除清單 " + rc.wishlist +
+                  " 項與記帳 " + rc.expenses + " 筆（每站照片保留）。此動作無法復原。") + "</p>";
+            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
+              '<button type="button" class="btn warn-btn" data-reset-confirm="1">' +
+              (resetScope === "schedule" ? "確定恢復原狀" : "確定全部重置") + "</button></div>";
+          }
+          html += "</div>";
+        }
+
+        // Realtime traffic evaluation
+        html += helpDetails("traffic-eval", "即時路況車程（評估結果）",
+          '<p>已調查 Google Routes API 的即時路況（traffic-aware）功能：它屬於 <strong>Pro 計費等級，每月前 5,000 次免費，超過後每 1,000 次 US$10</strong>，而且必須綁定 Google Cloud 帳單帳戶與 API 金鑰。GitHub Pages 是公開網站，金鑰放在頁面裡任何人都能取用、可能被盜用產生費用；依「要收費就不開發」的原則，<strong>程式內不做即時路況</strong>。需要即時 ETA 時，點每站的「Google 導航到此站」，Google Maps 會顯示含路況的車程；程式內的車程與「最晚出發」提醒則依行程預估時間計算。' +
+          '<a href="https://developers.google.com/maps/billing-and-pricing/pricing" target="_blank" rel="noopener noreferrer">Google Maps Platform 價格表</a>（2026/12/14 查詢）</p>', "help-section");
+        return html;
+      }
+
+      function renderOverlays() {
+        var html = "";
+        if (ui.zoom) {
+          html += '<div class="overlay" role="dialog" aria-modal="true" aria-label="' + esc(ui.zoom.title) + '">' +
+            '<div class="overlay-bar"><span class="t">' + esc(ui.zoom.title) + "</span>" +
+            '<span><button type="button" data-zoom-toggle="1">' + (ui.zoom.big ? "縮小" : "再放大") + "</button> " +
+            '<button type="button" data-overlay-close="1">關閉 ✕</button></span></div>' +
+            '<div class="lb-scroll"><img src="' + esc(ui.zoom.src) + '" alt="' + esc(ui.zoom.title) +
+            '" style="width:' + (ui.zoom.big ? "220vw" : "100%") + '"></div>' +
+            '<p class="lb-hint">可上下左右滑動看細節；按「再放大」看得更清楚。</p></div>';
+        }
+        if (ui.sensitiveWarn && ui.sensitiveWarn.length) {
+          html += '<div class="sensitive-backdrop"><div class="sensitive-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sensitive-title" aria-describedby="sensitive-desc">';
+          html += '<h2 id="sensitive-title">⚠ 這看起來像敏感資料</h2>';
+          html += '<p id="sensitive-desc">你輸入的文字可能包含：</p><ul>';
+          ui.sensitiveWarn.forEach(function (f) {
+            html += "<li>" + esc(f.label) +
+              (f.masked ? ' <span class="masked">（' + esc(f.masked) + "）</span>" : "") + "</li>";
+          });
+          html += "</ul>";
+          html += "<p>建議不要把訂位／預約代號、護照、身分證、電話、Email、信用卡號或密碼存進旅遊助手：備份檔外流、截圖分享或手機遺失時都可能被看到。請改存 iPhone「備忘錄」上鎖或 Apple Wallet。</p>";
+          html += '<p class="small dim">偵測是格式比對，可能誤判，也可能漏掉；照片裡的文字偵測不到，請一併留意不要拍到證件或訂位畫面。</p>';
+          html += '<div class="sensitive-actions">' +
+            '<button type="button" class="btn primary" data-sensitive-cancel="1">取消，回去修改</button>' +
+            '<button type="button" class="btn warn-btn" data-sensitive-confirm="1">仍要儲存</button></div>';
+          html += "</div></div>";
+        }
+        if (ui.phrase) {
+          html += '<div class="overlay" role="dialog" aria-modal="true" aria-label="日文指認卡" data-overlay-close="1">' +
+            '<div class="phrase-big"><p class="jp">' + esc(ui.phrase.jp) + '</p>' +
+            '<p class="zh">' + esc(ui.phrase.zh) + "</p>" +
+            '<p class="lb-hint" style="margin-top:2rem">拿給對方看即可，點畫面任意處關閉</p></div></div>';
+        }
+        return html;
+      }
+
+
+      // ---- delay / distance / now-next helpers ----
+      function delayText(offsetMin) {
+        if (offsetMin > 0) return "延誤 " + offsetMin + " 分鐘";
+        if (offsetMin < 0) return "提早 " + (-offsetMin) + " 分鐘";
+        return "準時（無延誤）";
+      }
+      function distKm(a, b) {
+        if (a.lat == null || b.lat == null) return null;
+        var R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+        var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) *
+          Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return 2 * R * Math.asin(Math.sqrt(h));
+      }
+      function fmtKm(km) { return km < 1 ? Math.round(km * 1000) + " 公尺" : (Math.round(km * 10) / 10) + " 公里"; }
+      // Segment description between consecutive stops (MVP segmentLabel).
+      function segmentLabel(a, b) {
+        var km = distKm(a, b);
+        var travel = a.travelMin;
+        if (km != null && km < 0.05) {
+          if (b.title.indexOf("唐吉訶德") >= 0)
+            return "同一棟（飯店 1–2 樓，搭電梯下樓即可，不用開車）";
+          return travel != null && travel > 0
+            ? "同一地點，移動約 " + travel + " 分（不用開車）"
+            : "同一地點，不用開車";
+        }
+        if (km != null && km <= 0.2 && travel != null && travel <= 10)
+          return "步行約 " + Math.round(km * 1000) + " 公尺 · 約 " + travel + " 分";
+        var parts = [];
+        if (km != null) parts.push("直線約 " + fmtKm(km));
+        if (travel != null) parts.push("車程約 " + travel + " 分");
+        return parts.join(" · ");
+      }
+      function distFromMeKm(s) {
+        var fix = ui.geoLastFix;
+        if (!fix || s.lat == null) return null;
+        return distKm({ lat: fix.lat, lng: fix.lng }, s);
+      }
+      // Absolute instant (ms) of a stop's adjusted start/end, JST wall clock.
+      function stopInstant(stop, useEnd) {
+        var sc = schedOf(stop);
+        var mins = useEnd ? sc.end : sc.start;
+        return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+      }
+      // Countdown baseline = Day 1 first stop (2027-04-12 12:10 JST),
+      // same as the MVP version.
+      var TRIP_START = Date.parse("2027-04-12T12:10:00+09:00");
+      function fmtCountdown(ms) {
+        if (ms <= 0) return "現在";
+        var totalMin = Math.floor(ms / 60000);
+        var d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), m = totalMin % 60;
+        if (d > 0) return d + " 天 " + h + " 小時 " + m + " 分";
+        if (h > 0) return h + " 小時 " + m + " 分";
+        return m + " 分鐘";
+      }
+      // Actual check-in record for a stop (simulation records stay in
+      // memory and never touch the real ones).
+      function visitOf(stop) {
+        return ui.simEnabled ? (ui.simVisits[stop.id] || null) : geoVisit(stop.id);
+      }
+      function nowNext() {
+        var now = nowMs();
+        var sorted = STOPS.filter(function (s) { return !isSkipped(s); })
+          .slice().sort(function (a, b) { return stopInstant(a) - stopInstant(b); });
+        var next = null, current = null;
+        // Actual progress wins over the clock: a stop already recorded
+        // as departed is done and must never come back as current/next
+        // (leaving OTS early used to bounce the big button back to
+        // 「我到了（OTS）」 instead of advancing to BIG EXPRESS), and a
+        // stop recorded as arrived but not yet departed is where the
+        // user is, even outside its scheduled window.
+        var open = null, lastDoneIdx = -1;
+        sorted.forEach(function (s, i) {
+          var v = visitOf(s);
+          if (!v) return;
+          if (v.departedAt) { if (i > lastDoneIdx) lastDoneIdx = i; }
+          else if (v.arrivedAt && (!open || v.arrivedAt > visitOf(open).arrivedAt)) open = s;
+        });
+        if (open) {
+          current = open;
+        } else {
+          sorted.forEach(function (s, i) {
+            if (i <= lastDoneIdx) return; // at/before the last departed stop: already passed
+            var start = stopInstant(s);
+            var end = s.endMin != null ? stopInstant(s, true)
+              : (sorted[i + 1] ? stopInstant(sorted[i + 1]) : start + 3600000);
+            if (start <= now && now < end) current = s;
+          });
+        }
+        if (current) {
+          // Next is simply the following not-yet-departed stop, even if
+          // its scheduled start has already passed (late departure).
+          var curIdx = sorted.indexOf(current);
+          for (var i = curIdx + 1; i < sorted.length && !next; i++) {
+            var cv = visitOf(sorted[i]);
+            if (!(cv && cv.departedAt)) next = sorted[i];
+          }
+        } else {
+          sorted.forEach(function (s, i) {
+            if (next || i <= lastDoneIdx) return;
+            var v = visitOf(s);
+            if (v && v.departedAt) return;
+            if (stopInstant(s) > now) next = s;
+          });
+          if (!next && lastDoneIdx >= 0) {
+            // Everything ahead already started on paper (very late
+            // departure, or clicking through in simulation): still
+            // advance to the following not-yet-departed stop.
+            for (var j = lastDoneIdx + 1; j < sorted.length && !next; j++) {
+              var jv = visitOf(sorted[j]);
+              if (!(jv && jv.departedAt)) next = sorted[j];
+            }
+          }
+        }
+        return { now: now, current: current, next: next, sorted: sorted };
+      }
+      function dayLabel(day) {
+        var d = DAYS.filter(function (x) { return x.day === day; })[0];
+        return d ? d.label + "（" + d.short + "）" : day;
+      }
+      function stopTimeRange(s) {
+        var sc = schedOf(s);
+        return fmt(sc.start) + (s.endMin != null ? " – " + fmt(sc.end) : "");
+      }
+
+      // ---- automatic geolocation arrival / departure (this device only) ----
+      // Three layers sharing one persisted state (geoTrack / geoVisits):
+      // 1) Intermittent sampling: one fix on page open / return to foreground.
+      //    First-seen inside a stop is persisted; a later sample >=10 min on
+      //    still inside confirms arrival backdated to first-seen. Confirmed
+      //    arrival then found outside (or inside a later stop) queues a
+      //    yes/no confirmation with a wheel to adjust the departure time.
+      // 2) Manual big 「我到了」/「我離開了」 buttons (work even if auto is off).
+      // 3) Continuous watchPosition while the page is open: >=10 min inside
+      //    confirms arrival, >=5 min outside radius+buffer confirms departure.
+      // Opt-in for location; nothing is uploaded. Fixes with accuracy worse
+      // than 100 m are ignored. Stops are judged in itinerary order so
+      // neighbouring stops with overlapping radii do not steal each other.
+      var GEO_DWELL_MS = 10 * 60 * 1000;
+      var GEO_EXIT_MS = 5 * 60 * 1000;
+      var GEO_MAX_ACC_M = 100;
+      var GEO_GAP_MS = 10 * 60 * 1000; // longer silence = intermittent sample
+      var GEO_MAX_CANDIDATE_SPEED = 4.5; // m/s (~16 km/h): driving past, not visiting
+      function geoMovingFast(fix) {
+        return !!(fix && fix.speed != null && isFinite(fix.speed) && fix.speed > GEO_MAX_CANDIDATE_SPEED);
+      }
+      // Per-stop judging radius (metres), sized to the place: large parks
+      // 400-600, beaches / capes / streets 250-350, hotels / airport 150-200,
+      // shops / restaurants 75-100. User-adjustable per stop (geoRadius).
+      function geoRadiusFor(stop) {
+        var override = Number(store.geoRadius[String(stop.id)]);
+        if (override > 0) return override;
+        if (stop.radius) return stop.radius;
+        var t = stop.title;
+        if (/機場/.test(t)) return 200;
+        if (/城|世界|鳳梨園|夢樂城/.test(t)) return 500;
+        if (/海灘|沙灘|岬|國際通/.test(t)) return 300;
+        if (/入住|STAY|Marine|退房/.test(t)) return 150;
+        if (/神社|寺|塔/.test(t)) return 200;
+        if (/餐|飯|カフェ|店|唐吉訶德/.test(t)) return 100;
+        return 150;
+      }
+      function geoBufferM(radius) {
+        return Math.max(40, Math.min(150, Math.round(radius * 0.25)));
+      }
+      function geoExitRadiusFor(stop) {
+        var r = geoRadiusFor(stop);
+        return r + geoBufferM(r);
+      }
+      function geoDistM(fix, stop) {
+        if (stop.lat == null || stop.lng == null) return null;
+        var km = distKm({ lat: fix.lat, lng: fix.lng }, stop);
+        return km == null ? null : km * 1000;
+      }
+      function geoFmtDist(m) {
+        if (m == null) return "";
+        return m < 1000 ? Math.round(m) + " 公尺" : (Math.round(m / 100) / 10) + " 公里";
+      }
+      function geoStopById(id) {
+        return STOPS.filter(function (s) { return s.id === id; })[0] || null;
+      }
+      function geoVisit(stopId) {
+        var v = store.geoVisits[String(stopId)];
+        return (v && typeof v === "object") ? v : null;
+      }
+      function geoEnsureVisit(stopId) {
+        var key = String(stopId);
+        if (!store.geoVisits[key] || typeof store.geoVisits[key] !== "object")
+          store.geoVisits[key] = { arrivedAt: null, departedAt: null, source: "auto" };
+        return store.geoVisits[key];
+      }
+      function geoJstDay(ms) {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(ms));
+      }
+      function geoOriginalInstant(stop, useEnd) {
+        var mins = (useEnd && stop.endMin != null) ? stop.endMin : stop.startMin;
+        return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+      }
+      function geoRenderKeepScroll() {
+        var y = window.scrollY || 0;
+        render();
+        window.scrollTo(0, y);
+      }
+      function geoUpdateStatusDom() {
+        var el = document.getElementById("geo-status-text");
+        if (el) el.innerHTML = geoStatusHtml();
+        var meta = document.getElementById("geo-meta-text");
+        if (meta) meta.textContent = geoMetaText();
+      }
+      function geoStatusHtml() {
+        if (ui.simEnabled)
+          return '<span class="st-title">模擬模式</span>：自動定位判定暫停，請用「我到了／我離開了」演練。';
+        if (ui.geoError)
+          return '<span class="st-title">定位暫時無法使用</span>：' + esc(ui.geoError);
+        if (!store.geoEnabled)
+          return '<span class="st-title">自動定位記錄：關閉</span>。手動「我到了／我離開了」仍可記錄。';
+        var track = store.geoTrack;
+        var fix = ui.geoLastFix;
+        if (track) {
+          var stop = geoStopById(track.stopId);
+          if (stop) {
+            var dist = fix ? geoDistM(fix, stop) : null;
+            var distText = dist != null ? "（距判定中心約 " + geoFmtDist(dist) + "）" : "";
+            if (track.phase === "candidate") {
+              var stayed = fix ? Math.max(0, Math.floor((fix.at - track.enteredAt) / 60000)) : 0;
+              return '<span class="st-title">已進入「' + esc(stop.title) + '」判定範圍</span>' + esc(distText) +
+                "，首次發現 " + jstTime(new Date(track.enteredAt)) +
+                "；停留滿 10 分鐘記錄抵達（目前約 " + stayed + " 分鐘）。";
+            }
+            if (track.phase === "exiting") {
+              if (geoPendingConfirm(stop.id))
+                return '<span class="st-title">你似乎已離開「' + esc(stop.title) + '」</span>' + esc(distText) +
+                  "，請在上方確認視窗核對離開時間。";
+              var out = fix ? Math.max(0, Math.floor((fix.at - track.exitSince) / 60000)) : 0;
+              return '<span class="st-title">已離開「' + esc(stop.title) + '」判定範圍</span>' + esc(distText) +
+                "，持續 5 分鐘未返回將記錄離開（已離開約 " + out + " 分鐘，離開時間回溯至 " +
+                jstTime(new Date(track.exitSince)) + "）。";
+            }
+            var v = geoVisit(stop.id);
+            return '<span class="st-title">正在「' + esc(stop.title) + '」</span>' + esc(distText) +
+              (v && v.arrivedAt ? "，實際抵達 " + jstTime(new Date(v.arrivedAt)) : "") +
+              "。離開判定範圍持續 5 分鐘後，自動記錄離開。";
+          }
+        }
+        if (!fix) return '<span class="st-title">自動定位記錄：開啟</span>，正在取得目前位置…';
+        if (geoMovingFast(fix) && !track)
+          return '<span class="st-title">移動中</span>（時速約 ' + Math.round(fix.speed * 3.6) +
+            ' 公里），不會建立抵達判定。';
+        var today = geoJstDay(fix.at);
+        var isTripDay = DAYS.some(function (d) { return d.day === today; });
+        if (!isTripDay)
+          return '<span class="st-title">自動定位記錄：開啟</span>，今天不在行程日（4/12–4/17），不會記錄。';
+        if (ui.geoExpectedId != null) {
+          var exp = geoStopById(ui.geoExpectedId);
+          if (exp)
+            return '<span class="st-title">自動定位記錄：開啟</span>，尚未進入下一站「' + esc(exp.title) +
+              '」判定範圍' +
+              (ui.geoExpectedDist != null ? "（目前距離約 " + geoFmtDist(ui.geoExpectedDist) + "）" : "") + "。";
+        }
+        return '<span class="st-title">自動定位記錄：開啟</span>，今日行程點已判定完畢或不在判定時段內。';
+      }
+      function geoMetaText() {
+        var parts = [];
+        if (store.geoEnabled && ui.geoLastFix) {
+          parts.push("最後定位 " + jstTime(new Date(ui.geoLastFix.at)) +
+            "（精度約 ±" + Math.round(ui.geoLastFix.acc || 0) + " 公尺）");
+          if (ui.geoIgnoredAcc != null)
+            parts.push("最近一筆精度 ±" + Math.round(ui.geoIgnoredAcc) + " 公尺超過 100 公尺，已忽略不判定");
+        }
+        return parts.length ? parts.join("。") + "。" : "";
+      }
+      function renderGeoCard() {
+        var html = '<section class="card geo-card" aria-label="自動定位記錄">';
+        html += '<div class="geo-head"><h2>自動定位記錄抵達／離開</h2>';
+        html += '<button type="button" class="btn geo-toggle' + (store.geoEnabled ? "" : " primary") +
+          '" data-geo-toggle="1" aria-pressed="' + store.geoEnabled + '"' +
+          (ui.simEnabled ? " disabled" : "") + ">" +
+          (ui.simEnabled ? "模擬中暫停定位設定" : store.geoEnabled ? "關閉自動定位" : "開啟自動定位") + "</button></div>";
+        html += '<div class="geo-status" role="status"><span id="geo-status-text">' + geoStatusHtml() + "</span>" +
+          '<p class="geo-meta" id="geo-meta-text">' + esc(geoMetaText()) + "</p></div>";
+        if (ui.geoNotice) {
+          html += '<div class="geo-notice" role="status">' + esc(ui.geoNotice) +
+            ' <button type="button" class="visit-mini" data-geo-notice-close="1">知道了</button></div>';
+        }
+        html += helpDetails("geo-how", "判定方式與隱私（開啟前先看）",
+          '<p class="geo-explain">三層判定：<strong>①間歇判定</strong>——每次打開程式定位一次，在某站範圍內先記「首次發現」時間，關掉程式沒關係，<strong>10 分鐘</strong>後再開仍在範圍內就確認抵達並回溯到首次發現（開車經過不會誤判）；已抵達後再開程式發現已離開範圍，會跳確認讓你核對離開時間。<strong>②手動按鈕</strong>——「現在」頁與每站卡片有「我到了／我離開了」大按鈕，按下即記錄，不開定位也能用。<strong>③持續判定</strong>——程式開著時停留滿 10 分鐘記錄抵達、離開範圍加緩衝持續 <strong>5 分鐘</strong>記錄離開。判定半徑依地點大小逐站設定（首里城、沖繩世界等大園區 450–600 公尺，海灘 250–350 公尺，餐廳小店 75–100 公尺，飯店機場 150–200 公尺），可在每站「延誤調整」裡微調。時速超過約 16 公里時視為開車經過，不會建立抵達判定。記錄離開後可一按順延後續行程；手動捲輪調整照常保留。</p>' +
+          '<p>打開程式或回到前景時會定位一次補判；程式開著、螢幕亮著時持續判定，鎖屏或關閉即停止。首次在某站範圍內被發現後可以關掉程式，10 分鐘後再開仍在範圍內也會確認抵達。定位與記錄只存在這支手機，不會上傳。關閉自動定位時仍可用「我到了／我離開了」手動記錄；模擬模式中自動判定暫停，不會寫入真實抵達／離開。</p>');
+        html += "</section>";
+        return html;
+      }
+      function geoPendingConfirm(stopId) {
+        return store.geoPrompts.filter(function (p) {
+          return p.stopId === stopId && p.kind && p.kind !== "delay";
+        })[0] || null;
+      }
+      function geoRound5(ms) { return Math.round(ms / 300000) * 300000; }
+      function geoClampMs(ms, lo, hi) { return Math.max(lo, Math.min(hi, ms)); }
+      function geoQueueConfirm(prompt) {
+        if (geoPendingConfirm(prompt.stopId)) return false;
+        prompt.createdAt = Date.now();
+        store.geoPrompts.push(prompt);
+        return true;
+      }
+      // Intermittent sample found the user outside a stop they had arrived
+      // at (or first-seen >=10 min ago): do not guess the departure time.
+      // Queue a confirmation showing last-inside / first-outside, with a
+      // wheel to adjust and an option to shift later stops.
+      function geoQueueDepartureConfirm(stop, opts) {
+        var lastInsideAt = opts.lastInsideAt || opts.arrivedAt || opts.firstOutsideAt;
+        var minAt = Math.max(lastInsideAt, opts.arrivedAt || 0);
+        var maxAt = Math.max(minAt, opts.firstOutsideAt);
+        var plannedEnd = stop.endMin != null ? geoOriginalInstant(stop, true) : null;
+        var suggested;
+        if (plannedEnd != null && plannedEnd >= minAt && plannedEnd <= maxAt) suggested = plannedEnd;
+        else if (opts.laterStop) suggested = opts.firstOutsideAt - (stop.travelMin || 0) * 60000;
+        else suggested = minAt + (maxAt - minAt) / 2;
+        suggested = geoClampMs(geoRound5(suggested), minAt, maxAt);
+        return geoQueueConfirm({
+          kind: "departure-confirm", stopId: stop.id, day: stop.day,
+          arrivedAt: opts.arrivedAt || null,
+          candidateLeft: !!opts.candidateLeft,
+          lastInsideAt: lastInsideAt, firstOutsideAt: opts.firstOutsideAt,
+          laterStopId: opts.laterStop ? opts.laterStop.id : null,
+          laterTitle: opts.laterStop ? opts.laterStop.title : null,
+          suggestedAt: suggested, minAt: minAt, maxAt: maxAt
+        });
+      }
+      function geoPromptOffsetMin(stop, departedAt) {
+        if (stop.endMin == null) return null;
+        if (departedAt < geoOriginalInstant(stop, false)) return null; // left before it began: no pull
+        if (stop.sort + 1 >= dayStops(stop.day).length) return null;
+        var offsetMin = Math.round((departedAt - geoOriginalInstant(stop, true)) / 60000);
+        if (Math.abs(offsetMin) < 3 || Math.abs(offsetMin) > 360) return null;
+        var current = delayOf(stop.day);
+        if (current.offsetMin === offsetMin && current.anchorId === stop.id) return null;
+        return offsetMin;
+      }
+      function renderGeoPrompts() {
+        if (ui.simEnabled) return ""; // real prompts wait until simulation ends
+        if (!store.geoPrompts.length) return "";
+        var p = store.geoPrompts[0];
+        var stop = geoStopById(p.stopId);
+        if (!stop) return "";
+        // Corrupt/imported prompts must never crash the whole page.
+        if (p.kind === "departure-confirm" && !(p.suggestedAt && p.minAt && p.maxAt && p.firstOutsideAt)) return "";
+        if (p.kind === "arrival-confirm" && !(p.firstSeenAt && p.foundAt)) return "";
+        if ((!p.kind || p.kind === "delay") && !p.departedAt) return "";
+        var kind = p.kind || "delay";
+        var more = store.geoPrompts.length > 1
+          ? '<p class="small">另有 ' + (store.geoPrompts.length - 1) + " 筆記錄待確認。</p>" : "";
+        if (kind === "arrival-confirm") {
+          var ah = '<section class="geo-prompt" role="alertdialog" aria-label="抵達確認">';
+          ah += "<h2>你還在「" + esc(stop.title) + "」嗎？</h2>";
+          ah += "<p>系統在 <strong class=\"mono\">" + jstTime(new Date(p.firstSeenAt)) +
+            "</strong> 首次發現你在這一站範圍內，剛才 <strong class=\"mono\">" +
+            jstTime(new Date(p.foundAt)) + "</strong> 定位仍在範圍內，但中間隔了很久，" +
+            "不確定你是否中途離開又回來。要把抵達時間記為首次發現的 " +
+            jstTime(new Date(p.firstSeenAt)) + " 嗎？</p>";
+          ah += '<div class="btnrow"><button type="button" class="btn warn-btn" data-geo-prompt-action="arrival-yes">是，抵達記 ' +
+            jstTime(new Date(p.firstSeenAt)) + "</button>" +
+            '<button type="button" class="btn" data-geo-prompt-action="arrival-no">不是，重新判定</button></div>';
+          ah += more + "</section>";
+          return ah;
+        }
+        if (kind === "departure-confirm") {
+          var key = kind + ":" + p.stopId + ":" + (p.createdAt || p.firstOutsideAt);
+          if (ui.geoPromptKey !== key) {
+            ui.geoPromptKey = key;
+            var parts = jstTime(new Date(p.suggestedAt)).split(":");
+            ui.geoPromptHour = Number(parts[0]) % 24;
+            ui.geoPromptMin = Math.round(Number(parts[1]) / 5) * 5 % 60;
+          }
+          var chosen = geoClampMs(geoPromptChosenAt(p), p.minAt, p.maxAt);
+          var offsetMin = geoPromptOffsetMin(stop, chosen);
+          var hourOpts = [], minOpts = [], h, m;
+          for (h = 0; h < 24; h++) hourOpts.push({ value: h, label: String(h).padStart(2, "0"), aria: h + "時" });
+          for (m = 0; m < 60; m += 5) minOpts.push({ value: m, label: String(m).padStart(2, "0"), aria: m + "分" });
+          var dh = '<section class="geo-prompt" role="alertdialog" aria-label="離開確認">';
+          dh += "<h2>" + (p.candidateLeft
+            ? "你曾停留「" + esc(stop.title) + "」並已離開嗎？"
+            : "你已離開「" + esc(stop.title) + "」嗎？") + "</h2>";
+          dh += "<p>" + (p.candidateLeft
+            ? "系統在 <strong class=\"mono\">" + jstTime(new Date(p.arrivedAt)) + "</strong> 首次發現你在這一站範圍內，"
+            : "上次定位在範圍內是 <strong class=\"mono\">" + jstTime(new Date(p.lastInsideAt)) + "</strong>，") +
+            "這次 <strong class=\"mono\">" + jstTime(new Date(p.firstOutsideAt)) + "</strong> 定位" +
+            (p.laterTitle ? "已在下一站「" + esc(p.laterTitle) + "」範圍內" : "已在這一站範圍外") +
+            "。實際離開時間系統無法確定，請核對（可在 " + jstTime(new Date(p.minAt)) + "–" +
+            jstTime(new Date(p.maxAt)) + " 之間捲輪微調，5 分鐘一格）。</p>";
+          dh += '<div class="wheel-row"><div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;margin:0">時</p>' +
+            wheelHtml("prompt-hour", hourOpts, ui.geoPromptHour, "實際離開小時捲輪：" + stop.title, false) + "</div>" +
+            '<span class="mono" style="padding-top:5.5rem;font-size:1.25rem;font-weight:700" aria-hidden="true">:</span>' +
+            '<div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;margin:0">分</p>' +
+            wheelHtml("prompt-min", minOpts, ui.geoPromptMin, "實際離開分鐘捲輪：" + stop.title, false) + "</div></div>";
+          dh += '<p class="wheel-preview" aria-live="polite">實際離開 <strong class="mono" id="geo-prompt-preview">' +
+            jstTime(new Date(chosen)) + "</strong>" +
+            (stop.endMin != null ? "，原定 " + fmt(stop.endMin) + '，<span class="big" id="geo-prompt-diff">' +
+              delayText(Math.round((chosen - geoOriginalInstant(stop, true)) / 60000)) + "</span>" : "") + "</p>";
+          dh += '<div class="btnrow">';
+          if (offsetMin != null && !delayHasImpact(stop, offsetMin)) {
+            dh += '<button type="button" class="btn warn-btn" data-geo-prompt-action="departure-shift">確認離開（延誤被空檔吸收，後續不變）</button>';
+          } else if (offsetMin != null) {
+            dh += '<button type="button" class="btn warn-btn" id="geo-prompt-shift-btn" data-geo-prompt-action="departure-shift">確認離開並連鎖推算後續行程</button>' +
+              '<button type="button" class="btn" data-geo-prompt-action="departure-only">只記錄離開，不順延</button>';
+          } else {
+            dh += '<button type="button" class="btn warn-btn" data-geo-prompt-action="departure-only">確認離開</button>';
+          }
+          dh += '<button type="button" class="btn" data-geo-prompt-action="departure-reject">' +
+            (p.candidateLeft ? "沒有停留，不記錄" : "還沒離開／定位誤判") + "</button></div>";
+          dh += more + "</section>";
+          return dh;
+        }
+        var planned = stop.endMin != null ? fmt(stop.endMin) : fmt(stop.startMin);
+        var html = '<section class="geo-prompt" role="alertdialog" aria-label="自動定位離開確認">';
+        html += "<h2>已記錄離開「" + esc(stop.title) + "」</h2>";
+        html += "<p>實際離開 <strong class=\"mono\">" + jstTime(new Date(p.departedAt)) + "</strong>，原定 " +
+          planned + "，" + esc(delayText(p.offsetMin)) + "。套用後後續行程連鎖推算" +
+          (p.offsetMin > 0 ? "順延" : "提前") + "；中間的空檔與不可提早離開站會吸收延誤，期限型站會跟著順延，趕不上集合／期限時間會紅字警示。</p>";
+        html += '<div class="btnrow"><button type="button" class="btn warn-btn" data-geo-prompt-apply="1">套用' +
+          (p.offsetMin > 0 ? "順延" : "提前") + " " + Math.abs(p.offsetMin) + ' 分鐘</button>' +
+          '<button type="button" class="btn" data-geo-prompt-dismiss="1">不套用</button></div>';
+        html += more + "</section>";
+        return html;
+      }
+      function geoPromptChosenAt(p) {
+        var baseDay = geoJstDay(p.suggestedAt);
+        return Date.parse(baseDay + "T00:00:00+09:00") +
+          (ui.geoPromptHour * 60 + ui.geoPromptMin) * 60000;
+      }
+      function geoQueueDeparturePrompt(stop, departedAt) {
+        var offsetMin = geoPromptOffsetMin(stop, departedAt);
+        if (offsetMin == null) return false;
+        // Slack / a fixed stop ahead absorbs this delay: no prompt needed.
+        if (!delayHasImpact(stop, offsetMin)) return false;
+        store.geoPrompts = store.geoPrompts.filter(function (p) {
+          return !(p.stopId === stop.id && (!p.kind || p.kind === "delay"));
+        });
+        store.geoPrompts.push({
+          kind: "delay", stopId: stop.id, day: stop.day, departedAt: departedAt,
+          offsetMin: offsetMin, fromSort: stop.sort, anchorId: stop.id, createdAt: Date.now()
+        });
+        return true;
+      }
+      function geoApplyPrompt(action) {
+        var p = store.geoPrompts.shift();
+        if (!p) return;
+        ui.geoPromptKey = null;
+        var stop = geoStopById(p.stopId);
+        var kind = p.kind || "delay";
+        if (kind === "delay") {
+          if (action === true || action === "apply") {
+            store.delays[p.day] = {
+              fromSort: p.fromSort, anchorId: p.anchorId || p.stopId,
+              offsetMin: Math.max(-180, Math.min(600, p.offsetMin))
+            };
+            ui.geoNotice = "已套用：「" + (stop ? stop.title : "") + "」離開" +
+              delayText(p.offsetMin) + "，後續行程已連鎖推算（空檔與不可提早離開站會吸收延誤）。";
+          } else {
+            ui.geoNotice = "未套用順延，實際離開時間已保留在該站卡片上，可隨時用延誤調整手動套用。";
+          }
+          save();
+          return;
+        }
+        if (!stop) { save(); return; }
+        if (kind === "arrival-confirm") {
+          if (action === "arrival-yes") {
+            geoConfirmArrival(stop, p.firstSeenAt, "intermittent", p.foundAt);
+          } else {
+            store.geoTrack = {
+              phase: "candidate", stopId: stop.id, enteredAt: p.foundAt,
+              lastSeenAt: p.foundAt, lastInsideAt: p.foundAt
+            };
+            ui.geoNotice = "已重新判定「" + stop.title + "」：從 " +
+              jstTime(new Date(p.foundAt)) + " 起停留滿 10 分鐘才記錄抵達。";
+            save();
+          }
+          return;
+        }
+        if (kind === "departure-confirm") {
+          if (action === "departure-reject") {
+            if (p.candidateLeft) {
+              if (store.geoTrack && store.geoTrack.stopId === stop.id) store.geoTrack = null;
+              ui.geoNotice = "未記錄「" + stop.title + "」的抵達／離開。";
+            } else {
+              var v0 = geoVisit(stop.id);
+              store.geoTrack = {
+                phase: "inside", stopId: stop.id,
+                enteredAt: v0 && v0.arrivedAt ? v0.arrivedAt : p.lastInsideAt,
+                lastSeenAt: Math.max(Date.now(), p.firstOutsideAt),
+                lastInsideAt: p.lastInsideAt,
+                manualHoldUntil: Math.max(Date.now(), p.firstOutsideAt) + 30 * 60000
+              };
+              ui.geoNotice = "已取消離開判定，仍視為在「" + stop.title +
+                "」；30 分鐘內不會再跳離開確認，離開時可按「我離開了」。";
+            }
+            save();
+            return;
+          }
+          var chosen = geoClampMs(geoPromptChosenAt(p), p.minAt, p.maxAt);
+          var v = geoEnsureVisit(stop.id);
+          if (p.arrivedAt && !v.arrivedAt) {
+            v.arrivedAt = p.arrivedAt;
+            v.firstSeenAt = p.arrivedAt;
+            v.arrivedSource = "intermittent";
+          }
+          v.departedAt = chosen;
+          v.departedSource = "intermittent-confirm";
+          v.source = "intermittent-confirm";
+          v.lastInsideAt = p.lastInsideAt;
+          if (store.geoTrack && store.geoTrack.stopId === stop.id) store.geoTrack = null;
+          var offsetMin = geoPromptOffsetMin(stop, chosen);
+          if (action === "departure-shift" && offsetMin != null) {
+            store.delays[stop.day] = {
+              fromSort: stop.sort, anchorId: stop.id,
+              offsetMin: Math.max(-180, Math.min(600, offsetMin))
+            };
+            ui.geoNotice = "已記錄離開「" + stop.title + "」" + jstTime(new Date(chosen)) +
+              "，後續行程已" + (offsetMin > 0 ? "順延" : "提前") + " " +
+              Math.abs(offsetMin) + " 分鐘。";
+          } else {
+            ui.geoNotice = "已記錄離開「" + stop.title + "」" + jstTime(new Date(chosen)) +
+              (offsetMin != null ? "，未順延後續行程，可用延誤調整套用。" : "。");
+          }
+          save();
+        }
+      }
+      function geoConfirmArrival(stop, enteredAt, source, lastInsideAt) {
+        var v = geoEnsureVisit(stop.id);
+        if (!v.arrivedAt || enteredAt < v.arrivedAt) v.arrivedAt = enteredAt;
+        if (!v.firstSeenAt || enteredAt < v.firstSeenAt) v.firstSeenAt = enteredAt;
+        v.arrivedSource = source || "auto";
+        v.lastInsideAt = lastInsideAt || enteredAt;
+        if (v.source !== "manual") v.source = source || "auto";
+        store.geoTrack = {
+          phase: "inside", stopId: stop.id, enteredAt: v.arrivedAt,
+          lastSeenAt: lastInsideAt || enteredAt, lastInsideAt: lastInsideAt || enteredAt
+        };
+        ui.geoNotice = (source === "manual-button" ? "已記錄抵達「" :
+          source === "intermittent" ? "間歇判定確認抵達「" : "已自動記錄抵達「") +
+          stop.title + "」" + jstTime(new Date(v.arrivedAt)) +
+          (source === "manual-button" ? "。" : "（停留滿 10 分鐘，時間回溯至首次發現）。");
+        save();
+      }
+      function geoConfirmDeparture(stop, departedAt, source) {
+        var v = geoEnsureVisit(stop.id);
+        v.departedAt = departedAt;
+        v.departedSource = source || "auto";
+        if (v.source !== "manual") v.source = source || "auto";
+        if (store.geoTrack && store.geoTrack.stopId === stop.id) store.geoTrack = null;
+        // Same-place activity switches use the next stop's start as the
+        // boundary, so they must not queue a delay prompt by themselves.
+        var queued = source === "transition" ? false : geoQueueDeparturePrompt(stop, departedAt);
+        ui.geoNotice = (source === "manual-button" ? "已記錄離開「" :
+          source === "intermittent" ? "間歇判定記錄離開「" : "已自動記錄離開「") +
+          stop.title + "」" + jstTime(new Date(departedAt)) +
+          (queued ? "，請確認是否順延後續行程。" : "。");
+        save();
+        return queued;
+      }
+      // Manual big buttons: work whether or not automatic location is on.
+      function geoVisitWindowOpen(stop, now) {
+        if (ui.simEnabled) return true;
+        var v = geoVisit(stop.id);
+        if (v && v.arrivedAt && !v.departedAt) return true;
+        var start = geoOriginalInstant(stop, false) - 12 * 3600000;
+        var end = geoOriginalInstant(stop, true) + 18 * 3600000;
+        return now >= start && now <= end;
+      }
+      // Pressing arrive far ahead of schedule is usually a mis-tap
+      // (e.g. recording OTS pickup, scheduled 14:50, at 12:20): pause
+      // behind a confirmation showing the planned time and how early
+      // this is. Departing after a stop has started is normal even if
+      // well before its planned end, so that never prompts; departing
+      // before it has even started does — for fixed stops (glass boat,
+      // return flight) leaving before the fixed time is normally
+      // impossible, so those prompt from 10 minutes early with that
+      // explanation. Deadline stops (airport arrival, car pickup /
+      // return, checkout) never prompt on early departure: finishing
+      // early is normal there, only arriving late warns. Other stops
+      // prompt from an hour early.
+      var EARLY_VISIT_MIN = 60;
+      function earlyVisitInfo(stop, action, now) {
+        var startMs = stopInstant(stop);
+        var earlyMin = Math.round((startMs - now) / 60000);
+        if (action === "depart") {
+          if (stop.fixed && earlyMin > 10)
+            return { plannedMs: startMs, earlyMin: earlyMin, fixed: true };
+          if (stop.deadlineStop) return null;
+          if (earlyMin >= EARLY_VISIT_MIN)
+            return { plannedMs: startMs, earlyMin: earlyMin, fixed: false };
+          return null;
+        }
+        return earlyMin >= EARLY_VISIT_MIN
+          ? { plannedMs: startMs, earlyMin: earlyMin, fixed: !!stop.fixed } : null;
+      }
+      function geoManualVisit(stop, action, atMs, confirmedEarly) {
+        var now = atMs || nowMs();
+        if (isSkipped(stop)) {
+          ui.geoNotice = "「" + stop.title + "」已略過，不記錄抵達／離開；取消略過後才能打卡。";
+          return false;
+        }
+        var existing = visitOf(stop);
+        if (!confirmedEarly && !(existing && existing.departedAt)) {
+          var early = earlyVisitInfo(stop, action, now);
+          if (early) {
+            ui.pendingEarlyVisit = {
+              stopId: stop.id, action: action, atMs: now,
+              plannedMs: early.plannedMs, earlyMin: early.earlyMin,
+              fixed: !!early.fixed
+            };
+            ui.geoNotice = null;
+            return false;
+          }
+        }
+        ui.pendingEarlyVisit = null;
+        if (ui.simEnabled) {
+          var sv = ui.simVisits[stop.id] || (ui.simVisits[stop.id] = { arrivedAt: null, departedAt: null });
+          if (action === "arrive") {
+            if (sv.departedAt) { ui.geoNotice = "模擬模式：「" + stop.title + "」已記錄離開；清除模擬記錄後可重演。"; return false; }
+            sv.arrivedAt = now;
+            ui.geoNotice = "模擬模式：已記錄抵達「" + stop.title + "」" + jstTime(new Date(now)) + "（模擬記錄，不寫入真實資料）。";
+            return true;
+          }
+          if (action === "depart") {
+            if (sv.departedAt) { ui.geoNotice = "模擬模式：「" + stop.title + "」已記錄離開。"; return false; }
+            sv.departedAt = now;
+            var simOffset = (stop.endMin != null && now >= geoOriginalInstant(stop, false))
+              ? Math.round((now - geoOriginalInstant(stop, true)) / 60000) : null;
+            if (simOffset != null && Math.abs(simOffset) >= 3 && Math.abs(simOffset) <= 360) {
+              ui.simDelays[stop.day] = { fromSort: stop.sort, anchorId: stop.id, offsetMin: simOffset };
+              ui.geoNotice = "模擬模式：已記錄離開「" + stop.title + "」" + jstTime(new Date(now)) +
+                "，" + delayText(simOffset) + "，模擬時間軸已連鎖推算（空檔與不可提早離開站吸收延誤）。";
+            } else {
+              ui.geoNotice = "模擬模式：已記錄離開「" + stop.title + "」" + jstTime(new Date(now)) +
+                (now < geoOriginalInstant(stop, false)
+                  ? "；這一站尚未開始，不套用提前順延（避免後續行程被大幅拉早）。"
+                  : "（模擬記錄）。");
+            }
+            return true;
+          }
+          return false;
+        }
+        var v = geoVisit(stop.id);
+        if (action === "arrive") {
+          if (v && v.departedAt) {
+            ui.geoNotice = "「" + stop.title + "」已記錄離開 " +
+              jstTime(new Date(v.departedAt)) + "；如需重記，請先在卡片上清除記錄。";
+            return false;
+          }
+          var track = store.geoTrack;
+          var arriveAt = now;
+          if (track && track.stopId === stop.id && track.phase === "candidate" &&
+              now - track.enteredAt >= 0 && now - track.enteredAt <= 2 * 3600000)
+            arriveAt = track.enteredAt; // first-seen is the truer arrival
+          store.geoPrompts = store.geoPrompts.filter(function (p) {
+            return !(p.stopId === stop.id && p.kind && p.kind !== "delay");
+          });
+          geoConfirmArrival(stop, arriveAt, "manual-button", now);
+          return true;
+        }
+        if (action === "depart") {
+          if (v && v.departedAt) {
+            ui.geoNotice = "「" + stop.title + "」已記錄離開 " +
+              jstTime(new Date(v.departedAt)) + "。";
+            return false;
+          }
+          store.geoPrompts = store.geoPrompts.filter(function (p) {
+            return !(p.stopId === stop.id && p.kind && p.kind !== "delay");
+          });
+          geoConfirmDeparture(stop, now, "manual-button");
+          return true;
+        }
+        return false;
+      }
+      function renderEarlyVisitConfirm() {
+        var p = ui.pendingEarlyVisit;
+        if (!p) return "";
+        var stop = geoStopById(p.stopId);
+        if (!stop) return "";
+        var actionText = p.action === "depart" ? "離開" : "抵達";
+        var h = Math.floor(p.earlyMin / 60), m = p.earlyMin % 60;
+        var earlyText = (h ? h + " 小時" : "") + (m ? (h ? " " : "") + m + " 分鐘" : "");
+        var html = '<section class="geo-prompt early-visit-prompt" role="alertdialog" aria-label="提早打卡確認">';
+        if (p.fixed && p.action === "depart") {
+          html += "<h2>這一站不可提早離開，確定要記錄離開嗎？</h2>";
+          html += "<p>「" + esc(stop.title) + "」原定 " + esc(dayLabel(stop.day)) + " " +
+            stopTimeRange(stop) + "（固定時間），現在" + (ui.simEnabled ? "（模擬）" : "") +
+            "是 <strong class=\"mono\">" + jstTime(new Date(p.atMs)) + "</strong>，距離原定開始還有約 " +
+            earlyText + "。只有玻璃船與回程航班屬不可提早離開，通常無法提早離開，除非特例放行或已提前辦完；確定才按確認，誤按請取消，不會留下記錄。</p>";
+        } else {
+          html += "<h2>這一站還沒到預定時間，確定要記錄" + actionText + "嗎？</h2>";
+          html += "<p>「" + esc(stop.title) + "」原定 " + esc(dayLabel(stop.day)) + " " +
+            stopTimeRange(stop) + stopTimeTag(stop) + "，現在" +
+            (ui.simEnabled ? "（模擬）" : "") +
+            "是 <strong class=\"mono\">" + jstTime(new Date(p.atMs)) + "</strong>，提早了約 " +
+            earlyText + "。" + (p.fixed ? "固定時間站提早抵達可能需要在現場等候。" : "") +
+            "真的已經" + actionText + "才按確認；誤按請取消，不會留下記錄。</p>";
+        }
+        html += '<div class="btnrow"><button type="button" class="btn warn-btn" data-early-visit-confirm="1">確定，記錄' +
+          actionText + " " + jstTime(new Date(p.atMs)) + "</button>" +
+          '<button type="button" class="btn" data-early-visit-cancel="1">取消，不記錄</button></div>';
+        html += "</section>";
+        return html;
+      }
+      function geoFocusStop() {
+        // The stop the big manual button acts on. A live location
+        // candidate/inside track wins (so the user can confirm it),
+        // unless that stop is already recorded departed; otherwise it
+        // follows nowNext(), which already puts an arrived-not-departed
+        // stop first and never returns a departed stop.
+        if (!ui.simEnabled && store.geoTrack) {
+          var tracked = geoStopById(store.geoTrack.stopId);
+          if (tracked && !isSkipped(tracked)) {
+            var tv = geoVisit(tracked.id);
+            if (!(tv && tv.departedAt)) return tracked;
+          }
+        }
+        var nn = nowNext();
+        return nn.current || nn.next || STOPS[STOPS.length - 1];
+      }
+      // Single check-in button, same model as the MVP version: before
+      // arrival it reads 我到了， while the visit is open 我離開了；
+      // departed/skipped stops show status text instead of a button.
+      // On a day that is not today the first tap asks for confirmation.
+      function renderVisitActions(s, big) {
+        var v = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
+        var html = '<div class="visit-actions">';
+        if (isSkipped(s)) {
+          html += '<p class="visit-hint">已略過此站（取消略過後才能打卡）</p>';
+        } else if (v && v.departedAt) {
+          html += '<p class="visit-hint" aria-live="polite">已完成：' +
+            (v.arrivedAt ? jstTime(new Date(v.arrivedAt)) + " 抵達 · " : "未記錄抵達 · ") +
+            jstTime(new Date(v.departedAt)) + " 離開" +
+            '<span class="dim">（改時間或清除在「延誤調整」面板）</span></p>';
+        } else {
+          var isDeparture = !!(v && v.arrivedAt);
+          var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
+          var confirming = ui.visitConfirmId === s.id && !isToday;
+          html += '<button type="button" class="btn-visit' + (isDeparture ? " leave" : "") +
+            '" data-visit-manual="' + (isDeparture ? "depart" : "arrive") +
+            '" data-stop-id="' + esc(s.id) + '" aria-label="' +
+            (confirming ? "確定記錄現在時間：" + esc(s.title)
+              : (isDeparture ? "我離開了：" : "我到了：") + esc(s.title)) + '">' +
+            (confirming
+              ? "這不是今天的行程，確定記錄現在時間到「" + esc(s.title) + "」？再按一次確定"
+              : (isDeparture ? "我離開了" : "我到了") +
+                (big ? "（" + esc(s.title) + "）" : "")) + "</button>";
+          if (confirming)
+            html += '<button type="button" class="btn" data-visit-confirm-cancel="1" aria-label="取消記錄：' +
+              esc(s.title) + '">取消</button>';
+          var track = ui.simEnabled ? null : store.geoTrack;
+          if (!isDeparture && track && track.stopId === s.id && track.phase === "candidate")
+            html += '<p class="visit-hint">定位首次發現 ' + jstTime(new Date(track.enteredAt)) +
+              "，按「我到了」以此為抵達時間；或等滿 10 分鐘自動確認。</p>";
+          else if (isDeparture)
+            html += '<p class="visit-hint">實際抵達 ' + jstTime(new Date(v.arrivedAt)) + "；離開時按一下。</p>";
+        }
+        html += "</div>";
+        return html;
+      }
+      // A later stop (same day, in order) the user is already inside of.
+      function geoLaterStopWithin(fix, currentStop, at, phase) {
+        // Later stops the same day, plus the immediately following stop
+        // when it is the next morning at the same place (check-in ->
+        // breakfast), which is the one cross-day switch that matters.
+        var later = STOPS.filter(function (s) {
+          if (isSkipped(s)) return false;
+          if (geoVisit(s.id) && geoVisit(s.id).departedAt) return false;
+          if (s.day === currentStop.day) return s.sort > currentStop.sort;
+          return s.seq === currentStop.seq + 1;
+        });
+        for (var i = 0; i < later.length; i++) {
+          var b = later[i];
+          if (b.day !== currentStop.day) {
+            var centerKm = distKm(currentStop, b);
+            if (centerKm == null || centerKm * 1000 > 150) continue;
+          }
+          var dist = geoDistM(fix, b);
+          if (dist == null || dist > geoRadiusFor(b)) continue;
+          if (phase === "exiting") return b; // already left A and reached B
+          if (stopInstant(b) <= at) return b; // B's scheduled time has come
+        }
+        return null;
+      }
+      function geoTransitionToLater(fix, currentStop, laterStop, phase, intermittent) {
+        var at = fix.at;
+        var centerDist = distKm(currentStop, laterStop);
+        var centerM = centerDist == null ? 99999 : centerDist * 1000;
+        var laterVisit = geoVisit(laterStop.id);
+        var track = store.geoTrack;
+        function startLater() {
+          if (laterVisit && laterVisit.arrivedAt && !laterVisit.departedAt) {
+            store.geoTrack = { phase: "inside", stopId: laterStop.id, enteredAt: laterVisit.arrivedAt, lastSeenAt: at, lastInsideAt: at };
+          } else if (geoMovingFast(fix)) {
+            store.geoTrack = null; // still driving; judge again when stopped
+          } else {
+            store.geoTrack = { phase: "candidate", stopId: laterStop.id, enteredAt: at, lastSeenAt: at, lastInsideAt: at };
+          }
+        }
+        if (phase === "candidate") {
+          // First-seen at A >=10 min ago and now inside B: A may have been a
+          // real visit. Ask instead of silently discarding or recording.
+          if (centerM > 150 && track && at - track.enteredAt >= GEO_DWELL_MS) {
+            geoQueueDepartureConfirm(currentStop, {
+              arrivedAt: track.enteredAt, candidateLeft: true,
+              lastInsideAt: track.lastInsideAt || track.enteredAt,
+              firstOutsideAt: at, laterStop: laterStop
+            });
+            startLater();
+            save();
+            return "prompt-candidate-left:" + currentStop.id;
+          }
+          // Never confirmed at A; start judging B from now.
+          startLater();
+          save();
+          return "transition:" + laterStop.id;
+        }
+        if (phase === "exiting") {
+          if (geoPendingConfirm(currentStop.id)) {
+            startLater();
+            save();
+            return "prompt-pending:" + currentStop.id;
+          }
+          var exitSince = track.exitSince || at;
+          geoConfirmDeparture(currentStop, exitSince, intermittent ? "intermittent" : "auto");
+          startLater();
+          save();
+          return "transition:" + laterStop.id;
+        }
+        // phase === "inside"
+        if (centerM <= 150) {
+          // Same place, next activity (e.g. check-in -> breakfast, shrine ->
+          // neighbouring shrine): boundary is the next stop's start time.
+          var boundary = Math.min(at, Math.max(stopInstant(laterStop), geoVisit(currentStop.id) && geoVisit(currentStop.id).arrivedAt || 0));
+          if (boundary <= 0) boundary = at;
+          geoConfirmDeparture(currentStop, boundary, "transition");
+          var v = geoEnsureVisit(laterStop.id);
+          if (!v.arrivedAt) { v.arrivedAt = boundary; v.arrivedSource = "transition"; v.firstSeenAt = boundary; }
+          if (v.source !== "manual") v.source = "transition";
+          store.geoTrack = { phase: "inside", stopId: laterStop.id, enteredAt: boundary, lastSeenAt: at, lastInsideAt: at };
+          ui.geoNotice = "已切換到同地點的下一站「" + laterStop.title + "」，離開時會自動記錄並可順延後續行程。";
+          save();
+          return "transition:" + laterStop.id;
+        }
+        if (intermittent) {
+          // Reopened the app already inside a later stop: previous
+          // departure time is unknown, so ask with last-inside shown.
+          var curV = geoVisit(currentStop.id);
+          geoQueueDepartureConfirm(currentStop, {
+            lastInsideAt: (track && track.lastInsideAt) || (curV && curV.lastInsideAt) ||
+              (curV && curV.arrivedAt) || at,
+            firstOutsideAt: at, laterStop: laterStop
+          });
+          startLater();
+          save();
+          return "prompt-departure:" + currentStop.id;
+        }
+        // Continuous watch reached a farther later stop while still inside
+        // A's wide radius (e.g. Shuri Castle -> Daruma Temple): departure is
+        // estimated as arrival here minus the planned travel time from A.
+        var departedAt = at - (currentStop.travelMin || 0) * 60000;
+        var curVisit = geoVisit(currentStop.id);
+        if (curVisit && curVisit.arrivedAt && departedAt < curVisit.arrivedAt) departedAt = at;
+        geoConfirmDeparture(currentStop, departedAt, "auto");
+        startLater();
+        save();
+        return "transition:" + laterStop.id;
+      }
+      function geoIdleEvaluate(fix, intermittent) {
+        var at = fix.at;
+        var today = geoJstDay(at);
+        ui.geoExpectedId = null;
+        ui.geoExpectedDist = null;
+        if (!DAYS.some(function (d) { return d.day === today; })) return false;
+        var stops = dayStops(today);
+        var i, s, dist, v;
+        // Resume a stop already recorded as arrived (e.g. page was closed).
+        for (i = 0; i < stops.length; i++) {
+          s = stops[i]; v = geoVisit(s.id);
+          if (isSkipped(s) || !v || !v.arrivedAt || v.departedAt) continue;
+          dist = geoDistM(fix, s);
+          if (dist != null && dist <= geoExitRadiusFor(s)) {
+            v.lastInsideAt = at;
+            store.geoTrack = { phase: "inside", stopId: s.id, enteredAt: v.arrivedAt, lastSeenAt: at, lastInsideAt: at };
+            save();
+            return true;
+          }
+        }
+        // Intermittent sample with no track but an open arrival elsewhere:
+        // found outside that stop, so queue its departure confirmation,
+        // then keep evaluating where the user is now.
+        if (intermittent) {
+          var openStops = stops.filter(function (x) {
+            var vv = geoVisit(x.id);
+            return !isSkipped(x) && vv && vv.arrivedAt && !vv.departedAt && !geoPendingConfirm(x.id) &&
+              at - vv.arrivedAt >= GEO_DWELL_MS;
+          }).sort(function (a, b) { return geoVisit(b.id).arrivedAt - geoVisit(a.id).arrivedAt; });
+          if (openStops.length) {
+            var openStop = openStops[0];
+            var ov = geoVisit(openStop.id);
+            var odist = geoDistM(fix, openStop);
+            if (odist != null && odist > geoExitRadiusFor(openStop)) {
+              geoQueueDepartureConfirm(openStop, {
+                lastInsideAt: ov.lastInsideAt || ov.arrivedAt, firstOutsideAt: at
+              });
+              save();
+            }
+          }
+        }
+        // Earliest stop in its judging window that the user is inside of.
+        // This first-seen sample is persisted as a candidate, so closing
+        // the app and reopening >=10 min later still inside confirms it.
+        var expected = null;
+        for (i = 0; i < stops.length; i++) {
+          s = stops[i]; v = geoVisit(s.id);
+          if (isSkipped(s) || (v && (v.departedAt || v.arrivedAt))) continue;
+          var windowStart = stopInstant(s) - 180 * 60000;
+          var windowEnd = (s.endMin != null ? stopInstant(s, true) : stopInstant(s)) + 180 * 60000;
+          if (at < windowStart || at > windowEnd) continue;
+          if (!expected) expected = s;
+          dist = geoDistM(fix, s);
+          if (dist != null && dist <= geoRadiusFor(s)) {
+            // Driving through a wide radius (e.g. opening the page in the
+            // car) must not create a candidate that later prompts
+            // "did you stay and leave?".
+            if (geoMovingFast(fix)) {
+              ui.geoExpectedId = s.id;
+              ui.geoExpectedDist = dist;
+              return false;
+            }
+            store.geoTrack = { phase: "candidate", stopId: s.id, enteredAt: at, lastSeenAt: at, lastInsideAt: at };
+            save();
+            return true;
+          }
+        }
+        if (!expected) {
+          // Next upcoming stop today, for the status line.
+          for (i = 0; i < stops.length; i++) {
+            if (!isSkipped(stops[i]) && stopInstant(stops[i]) > at && !(geoVisit(stops[i].id) && geoVisit(stops[i].id).departedAt)) {
+              expected = stops[i];
+              break;
+            }
+          }
+        }
+        if (expected) {
+          ui.geoExpectedId = expected.id;
+          ui.geoExpectedDist = geoDistM(fix, expected);
+        }
+        return false;
+      }
+      // Main state machine. fix = {lat, lng, acc, at(ms)}; opts.sample is
+      // "open" / "foreground" for intermittent one-shot samples, otherwise
+      // continuous watch. A long gap since the last fix also counts as
+      // intermittent. Returns a short result string (simulation checks).
+      function geoProcessFix(fix, opts) {
+        if (ui.simEnabled) return "simulation";
+        if (!store.geoEnabled || !fix) return "off";
+        ui.geoLastFix = fix;
+        ui.geoError = null;
+        if (fix.acc != null && fix.acc > GEO_MAX_ACC_M) {
+          ui.geoIgnoredAcc = fix.acc;
+          geoUpdateStatusDom();
+          return "ignored-accuracy";
+        }
+        ui.geoIgnoredAcc = null;
+        var at = fix.at;
+        var sample = opts && opts.sample;
+        var intermittentSample = sample === "open" || sample === "foreground" || sample === "toggle";
+        var track = store.geoTrack;
+        var transitioned = false;
+        var gap = 0;
+        if (track) {
+          var stop = geoStopById(track.stopId);
+          if (!stop) { store.geoTrack = null; track = null; }
+          else {
+            gap = track.lastSeenAt ? at - track.lastSeenAt : 0;
+            // A candidate first-seen more than 18h ago is too stale to
+            // confirm or prompt about; start fresh from this sample.
+            if (track.phase === "candidate" && gap > 18 * 3600000) {
+              store.geoTrack = null;
+              track = null;
+              save();
+            }
+          }
+        }
+        var intermittent = intermittentSample || gap > GEO_GAP_MS;
+        if (track) {
+          var cur = geoStopById(track.stopId);
+          var later = geoLaterStopWithin(fix, cur, at, track.phase);
+          if (later) {
+            var tresult = geoTransitionToLater(fix, cur, later, track.phase, intermittent);
+            geoRenderKeepScroll();
+            return tresult;
+          }
+          var dist = geoDistM(fix, cur);
+          var exitR = geoExitRadiusFor(cur);
+          track.lastSeenAt = at;
+          if (track.phase === "candidate") {
+            if (dist != null && dist <= exitR) {
+              if (geoMovingFast(fix)) {
+                // Driving through/around the radius must not mature the
+                // dwell clock: restart first-seen at this fast fix.
+                track.enteredAt = at;
+                track.lastSeenAt = at;
+                track.lastInsideAt = at;
+                save();
+                geoUpdateStatusDom();
+                return "moving:" + cur.id;
+              }
+              if (dist > geoRadiusFor(cur)) {
+                // In the exit buffer but outside the judging radius:
+                // keep the candidate, do not confirm arrival yet.
+                save();
+                geoUpdateStatusDom();
+                return "candidate-buffer:" + cur.id;
+              }
+              track.lastInsideAt = at;
+              if (geoPendingConfirm(cur.id)) {
+                save();
+                geoUpdateStatusDom();
+                return "prompt-pending:" + cur.id;
+              }
+              if (at - track.enteredAt >= GEO_DWELL_MS) {
+                if (gap > 4 * 3600000 || geoJstDay(track.enteredAt) !== cur.day) {
+                  geoQueueConfirm({
+                    kind: "arrival-confirm", stopId: cur.id, day: cur.day,
+                    firstSeenAt: track.enteredAt, foundAt: at
+                  });
+                  save();
+                  geoRenderKeepScroll();
+                  return "prompt-arrival:" + cur.id;
+                }
+                geoConfirmArrival(cur, track.enteredAt,
+                  intermittent ? "intermittent" : "auto", at);
+                geoRenderKeepScroll();
+                return "arrived:" + cur.id;
+              }
+              save();
+              geoUpdateStatusDom();
+              return "candidate:" + cur.id;
+            }
+            if (at - track.enteredAt >= GEO_DWELL_MS && gap <= 6 * 3600000) {
+              // First-seen >=10 min ago, now outside: may have visited and
+              // left while the app was closed. Ask, do not guess.
+              geoQueueDepartureConfirm(cur, {
+                arrivedAt: track.enteredAt, candidateLeft: true,
+                lastInsideAt: track.lastInsideAt || track.enteredAt,
+                firstOutsideAt: at
+              });
+              store.geoTrack = null;
+              save();
+              geoIdleEvaluate(fix, intermittent);
+              geoRenderKeepScroll();
+              return "prompt-candidate-left:" + cur.id;
+            }
+            // Left before 10 minutes: passing through, record nothing.
+            store.geoTrack = null;
+            save();
+            transitioned = true;
+          } else if (track.phase === "inside") {
+            if (dist != null && dist <= exitR) {
+              track.lastInsideAt = at;
+              track.manualHoldUntil = null;
+              var iv = geoVisit(cur.id);
+              if (iv) iv.lastInsideAt = at;
+              save();
+              geoUpdateStatusDom();
+              return "inside:" + cur.id;
+            }
+            if (track.manualHoldUntil && track.manualHoldUntil > at) {
+              save();
+              geoUpdateStatusDom();
+              return "hold:" + cur.id;
+            }
+            track.phase = "exiting";
+            track.exitSince = at;
+            track.exitMinDist = dist;
+            if (intermittent) {
+              // Reopened already outside: departure time is unknown
+              // between last-inside and now, so confirm with the user.
+              var cv = geoVisit(cur.id);
+              geoQueueDepartureConfirm(cur, {
+                lastInsideAt: track.lastInsideAt || (cv && cv.lastInsideAt) ||
+                  (cv && cv.arrivedAt) || at,
+                firstOutsideAt: at
+              });
+              save();
+              geoRenderKeepScroll();
+              return "prompt-departure:" + cur.id;
+            }
+            save();
+            geoUpdateStatusDom();
+            return "exiting:" + cur.id;
+          } else if (track.phase === "exiting") {
+            if (dist != null && dist <= exitR) {
+              var hadPrompt = !!geoPendingConfirm(cur.id);
+              store.geoPrompts = store.geoPrompts.filter(function (p) {
+                return !(p.stopId === cur.id && p.kind && p.kind !== "delay");
+              });
+              track.phase = "inside";
+              track.exitSince = null;
+              track.exitMinDist = null;
+              track.lastInsideAt = at;
+              if (hadPrompt) {
+                ui.geoNotice = "定位顯示你已回到「" + cur.title + "」範圍內，已取消離開確認。";
+                save();
+                geoRenderKeepScroll();
+              } else {
+                save();
+                geoUpdateStatusDom();
+              }
+              return "returned:" + cur.id;
+            }
+            if (geoPendingConfirm(cur.id)) {
+              save();
+              geoUpdateStatusDom();
+              return "prompt-pending:" + cur.id;
+            }
+            if (dist != null && track.exitMinDist != null &&
+                dist < track.exitMinDist - Math.max(50, fix.acc || 0)) {
+              // Heading back towards the stop: restart the 5-minute clock.
+              track.exitSince = at;
+              track.exitMinDist = dist;
+              save();
+              geoUpdateStatusDom();
+              return "approaching:" + cur.id;
+            }
+            if (dist != null && (track.exitMinDist == null || dist < track.exitMinDist))
+              track.exitMinDist = dist;
+            if (at - track.exitSince >= GEO_EXIT_MS) {
+              var departedAt = track.exitSince;
+              geoConfirmDeparture(cur, departedAt, intermittent ? "intermittent" : "auto");
+              geoIdleEvaluate(fix, intermittent);
+              geoRenderKeepScroll();
+              return "departed:" + cur.id;
+            }
+            save();
+            geoUpdateStatusDom();
+            return "exiting:" + cur.id;
+          }
+        }
+        var started = geoIdleEvaluate(fix, intermittent);
+        if (started || transitioned || store.geoPrompts.length) geoRenderKeepScroll();
+        else geoUpdateStatusDom();
+        return started ? "candidate:" + store.geoTrack.stopId : "idle";
+      }
+      var geoWatchId = null;
+      function geoStartWatch() {
+        if (!store.geoEnabled || geoWatchId != null) return;
+        if (!navigator.geolocation) {
+          ui.geoError = "此瀏覽器不支援定位，請改用 Safari 開啟本頁，或使用「我到了／我離開了」按鈕。";
+          return;
+        }
+        geoWatchId = navigator.geolocation.watchPosition(
+          function (pos) {
+            geoProcessFix({
+              lat: pos.coords.latitude, lng: pos.coords.longitude,
+              acc: pos.coords.accuracy, speed: pos.coords.speed,
+              at: pos.timestamp || Date.now()
+            });
+          },
+          function (err) {
+            if (err && err.code === 1) {
+              // Permission denied: turn the opt-in off so reopening the page
+              // does not keep asking; the user can re-enable after allowing
+              // location for this site in Safari settings.
+              store.geoEnabled = false;
+              save();
+              if (geoWatchId != null && navigator.geolocation) {
+                navigator.geolocation.clearWatch(geoWatchId);
+                geoWatchId = null;
+              }
+              ui.geoError = "定位權限被拒絕，自動定位已關閉。請在 iPhone「設定 → Safari → 位置」或網站設定允許定位後，再按開啟自動定位；「我到了／我離開了」按鈕與手動延誤調整不受影響。";
+              geoRenderKeepScroll();
+            } else {
+              ui.geoError = "目前抓不到位置（室內或訊號弱），會持續重試；也可以先按「我到了／我離開了」。";
+              geoUpdateStatusDom();
+            }
+          },
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+        );
+      }
+      function geoStopWatch() {
+        if (geoWatchId != null && navigator.geolocation) {
+          navigator.geolocation.clearWatch(geoWatchId);
+          geoWatchId = null;
+        }
+      }
+      // Intermittent layer: one fresh fix when the page opens or returns
+      // to the foreground, even if the user closes it again right away.
+      // First-seen / last-inside state is persisted, so the next open can
+      // confirm arrival (>=10 min still inside) or prompt for departure.
+      var geoLastSampleAt = 0;
+      function geoSampleNow(reason) {
+        if (!store.geoEnabled || !navigator.geolocation) return;
+        var now = Date.now();
+        if (now - geoLastSampleAt < 8000) return;
+        geoLastSampleAt = now;
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            geoProcessFix({
+              lat: pos.coords.latitude, lng: pos.coords.longitude,
+              acc: pos.coords.accuracy, speed: pos.coords.speed,
+              at: pos.timestamp || Date.now()
+            }, { sample: reason || "open" });
+          },
+          function (err) {
+            if (err && err.code === 1) {
+              store.geoEnabled = false;
+              save();
+              geoStopWatch();
+              ui.geoError = "定位權限被拒絕，自動定位已關閉。請在 iPhone「設定 → Safari → 位置」或網站設定允許定位後，再按開啟自動定位；「我到了／我離開了」按鈕與手動延誤調整不受影響。";
+              geoRenderKeepScroll();
+            } else {
+              ui.geoError = "目前抓不到位置（室內或訊號弱），會持續重試；也可以先按「我到了／我離開了」。";
+              geoUpdateStatusDom();
+            }
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+        );
+      }
+      function geoVisitSourceLabel(source) {
+        if (source === "manual") return "手動修正";
+        if (source === "manual-button") return "手動按鈕";
+        if (source === "intermittent") return "間歇定位";
+        if (source === "intermittent-confirm") return "間歇定位確認";
+        if (source === "transition") return "同地點切換";
+        return "自動定位";
+      }
+      function geoVisitSourceText(v) {
+        if (!v) return "";
+        var parts = [];
+        if (v.arrivedAt) parts.push("抵達：" + geoVisitSourceLabel(v.arrivedSource || v.source));
+        if (v.departedAt) parts.push("離開：" + geoVisitSourceLabel(v.departedSource || v.source));
+        return parts.length ? parts.join("・") : geoVisitSourceLabel(v.source);
+      }
+      function geoVisitRows() {
+        var rows = [];
+        STOPS.forEach(function (s) {
+          var v = geoVisit(s.id);
+          var track = store.geoTrack && store.geoTrack.stopId === s.id ? store.geoTrack : null;
+          if ((!v || (!v.arrivedAt && !v.departedAt)) && !track) return;
+          rows.push({
+            day: s.day, stop: s.title, stopId: s.id,
+            arrivedAtMs: v && v.arrivedAt ? v.arrivedAt : null,
+            departedAtMs: v && v.departedAt ? v.departedAt : null,
+            firstSeenAtMs: v && v.firstSeenAt ? v.firstSeenAt : null,
+            lastInsideAtMs: v && v.lastInsideAt ? v.lastInsideAt : null,
+            firstSeen: v && v.firstSeenAt ? jstTime(new Date(v.firstSeenAt))
+              : track && track.phase === "candidate" ? jstTime(new Date(track.enteredAt)) : "",
+            arrived: v && v.arrivedAt ? jstTime(new Date(v.arrivedAt)) : "",
+            departed: v && v.departedAt ? jstTime(new Date(v.departedAt)) : "",
+            lastInside: v && v.lastInsideAt ? jstTime(new Date(v.lastInsideAt))
+              : track && track.lastInsideAt ? jstTime(new Date(track.lastInsideAt)) : "",
+            source: v ? geoVisitSourceText(v) : "間歇定位判定中",
+            status: v && v.departedAt ? "已離開"
+              : v && v.arrivedAt ? "已抵達"
+              : track ? track.phase : "",
+            radiusM: geoRadiusFor(s)
+          });
+        });
+        return rows;
+      }
+      function geoSaveVisitEdit(stopId, arrivedText, departedText) {
+        var stop = geoStopById(stopId);
+        if (!stop) return "找不到行程點";
+        function parse(text) {
+          if (!text) return null;
+          var p = text.split(":");
+          if (p.length !== 2) return NaN;
+          var hh = Number(p[0]), mm = Number(p[1]);
+          if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return NaN;
+          var mins = hh * 60 + mm;
+          if (!isFinite(mins)) return NaN;
+          return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+        }
+        var arrivedAt = parse(arrivedText);
+        var departedAt = parse(departedText);
+        if (isNaN(arrivedAt) || isNaN(departedAt)) return "時間格式不正確";
+        if (arrivedAt && departedAt && departedAt < arrivedAt) return "離開時間不能早於抵達時間";
+        if (!arrivedAt && !departedAt) return "請至少填抵達或離開時間，或按清除記錄";
+        var prev = geoVisit(stopId) || {};
+        store.geoVisits[String(stopId)] = {
+          arrivedAt: arrivedAt, departedAt: departedAt, source: "manual",
+          arrivedSource: arrivedAt ? "manual" : null,
+          departedSource: departedAt ? "manual" : null,
+          firstSeenAt: prev.firstSeenAt || arrivedAt,
+          lastInsideAt: prev.lastInsideAt || null
+        };
+        store.geoPrompts = store.geoPrompts.filter(function (p) {
+          return !(p.stopId === stopId && p.kind && p.kind !== "delay");
+        });
+        if (departedAt && store.geoTrack && store.geoTrack.stopId === stopId)
+          store.geoTrack = null;
+        else if (arrivedAt && store.geoTrack && store.geoTrack.stopId === stopId &&
+            store.geoTrack.phase === "candidate") {
+          store.geoTrack.phase = "inside";
+          store.geoTrack.enteredAt = arrivedAt;
+        }
+        save();
+        return null;
+      }
+
+      // 現在 tab — same structure as the MVP version's NowTab: one card
+      // with 沖繩時間， countdown / current / next, the single big
+      // check-in button, navigation/delay/day actions and spend chips.
+      function renderNow() {
+        var nn = nowNext();
+        var now = nn.now;
+        var today = effectiveTodayStr();
+        var beforeTrip = today < "2027-04-12";
+        var afterTrip = today > "2027-04-17";
+        var current = (!beforeTrip && !afterTrip) ? nn.current : null;
+        var next = beforeTrip
+          ? STOPS.filter(function (s) { return !isSkipped(s); })[0]
+          : afterTrip ? null : nn.next;
+        if (!beforeTrip && !afterTrip && !next && current) {
+          var ci = STOPS.indexOf(current);
+          next = STOPS.slice(ci + 1).filter(function (s) { return !isSkipped(s); })[0] || null;
+        }
+        function plannedRange(s) {
+          return fmt(s.startMin) + (s.endMin != null ? " – " + fmt(s.endMin) : "");
+        }
+        function projectedRange(s) {
+          var sc = schedOf(s);
+          return fmt(sc.start) + (s.endMin != null ? " – " + fmt(sc.end) : "");
+        }
+        var dayExpenses = store.expenses.filter(function (e) { return e.day === today; });
+        var dayTotal = dayExpenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+        var grandTotal = store.expenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+        var html = '<div class="stack">';
+        html += '<section class="card" aria-label="現在與下一個行程">';
+        html += '<p class="small dim" style="margin:0">沖繩時間 ' +
+          esc(today.slice(5).replace("-", "/")) + " " + jstTime(new Date(now)) +
+          (beforeTrip ? " · 旅行尚未開始" : "") +
+          (afterTrip ? " · 旅行已結束" : "") +
+          (ui.simEnabled ? " · 模擬模式（不寫入真實記錄）" : "") +
+          (!beforeTrip && !afterTrip && !current && next ? " · 移動／空檔中" : "") + "</p>";
+        if (beforeTrip) {
+          var first = STOPS[0];
+          html += '<h2 style="margin-top:0.5rem">距離出發還有 ' +
+            fmtCountdown(TRIP_START - now) + "</h2>";
+          html += '<p class="small dim" style="margin:0.25rem 0 0;line-height:1.7">2027/4/12 第一天第一站：' +
+            esc(first.title) + " " + fmt(schedOf(first).start) + "（日本時間）</p>";
+        } else if (afterTrip) {
+          html += '<h2 style="margin-top:0.5rem">沖繩之旅已結束</h2>';
+          html += '<p class="small dim" style="margin:0.25rem 0 0;line-height:1.7">全程花費 ' +
+            jpy(grandTotal) + esc(expensesTwdText(store.expenses)) +
+            "，我的照片 " + myPhotoCount(null) +
+            " 張。可到「結算」看每日明細、「影音」播放回顧、「備份」匯出保存。</p>";
+        } else {
+          if (!current && next)
+            html += '<p style="margin:0.5rem 0 0;font-weight:700">移動／空檔中，下一站如下。</p>';
+          if (current) {
+            var cv = visitOf(current);
+            var csc = schedOf(current);
+            html += '<p class="small dim" style="margin:0.5rem 0 0;font-weight:700">現在</p>';
+            html += '<h2 style="margin-top:0.25rem">' + esc(current.title) + "</h2>";
+            if (cv && cv.arrivedAt) {
+              var arrMin = actualMinOf(current).arrival;
+              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">實際抵達 ' +
+                jstTime(new Date(cv.arrivedAt)) +
+                (arrMin != null && arrMin < current.startMin
+                  ? "（比原定早 " + (current.startMin - arrMin) + " 分）" : "") +
+                (arrMin != null && arrMin > current.startMin
+                  ? "（比原定晚 " + (arrMin - current.startMin) + " 分）" : "") + "</p>";
+              html += '<p class="mono small dim" style="margin:0.25rem 0 0">原定 ' +
+                plannedRange(current) +
+                (current.endMin != null && csc.end * 60000 + Date.parse(current.day + "T00:00:00+09:00") > now
+                  ? "（推算 " + fmt(csc.end) + " 結束，剩 " +
+                    Math.max(0, Math.round((stopInstant(current, true) - now) / 60000)) + " 分鐘）"
+                  : "") + "</p>";
+            } else {
+              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">' +
+                projectedRange(current) +
+                (current.endMin != null && stopInstant(current, true) > now
+                  ? "（剩 " + Math.round((stopInstant(current, true) - now) / 60000) + " 分鐘）"
+                  : "") + "</p>";
+              if (projectedRange(current) !== plannedRange(current))
+                html += '<p class="mono small dim" style="margin:0.25rem 0 0">原定 ' +
+                  plannedRange(current) +
+                  (csc.shiftStart !== 0
+                    ? "（含延誤調整 " + (csc.shiftStart > 0 ? "+" : "") + csc.shiftStart + " 分）"
+                    : "") + "</p>";
+            }
+          } else {
+            html += '<h2 style="margin-top:0.5rem">' +
+              (next ? "移動／空檔中" : "今天行程尚未開始") + "</h2>";
+          }
+          if (next) {
+            var nsc = schedOf(next);
+            html += '<div class="now-next-box">';
+            html += '<p class="small dim" style="margin:0;font-weight:700">下一站' +
+              (next.day !== today ? "（" + esc(dayLabel(next.day)) + "）" : "") + "</p>";
+            html += '<p style="margin:0.25rem 0 0;font-size:1.25rem;font-weight:800;line-height:1.35">' +
+              esc(next.title) + "</p>";
+            html += '<p class="mono" style="margin:0.25rem 0 0">原定 ' + plannedRange(next) +
+              (next.fixed ? ' <span class="badge-fixed">不可提早離開</span>' : "") +
+              (!next.fixed && next.deadlineMin != null
+                ? ' <span class="badge-fixed badge-deadline">' + esc(deadlineBadge(next)) + "</span>"
+                : "") + "</p>";
+            if (projectedRange(next) !== plannedRange(next))
+              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">調整後 ' +
+                projectedRange(next) + "</p>";
+            var nv = visitOf(next);
+            if (nv && nv.arrivedAt)
+              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">實際抵達 ' +
+                jstTime(new Date(nv.arrivedAt)) + "</p>";
+            if (next.day === today) {
+              var nextInMin = Math.round((stopInstant(next) - now) / 60000);
+              html += '<p style="margin:0.5rem 0 0;font-weight:700">' +
+                (nextInMin > 0 ? "距離下一站開始還有 " + fmtCountdown(nextInMin * 60000)
+                  : nextInMin === 0 ? "下一站開始時間到了"
+                  : "下一站原定開始時間已過 " + (-nextInMin) + " 分鐘");
+              if (current && current.travelMin != null) {
+                var departBy = nsc.start - current.travelMin;
+                var departByMs = Date.parse(next.day + "T00:00:00+09:00") + departBy * 60000;
+                var samePlace = current.lat != null && next.lat != null &&
+                  Math.abs(current.lat - next.lat) < 0.0005 &&
+                  Math.abs(current.lng - next.lng) < 0.0005;
+                if (departByMs > now)
+                  html += samePlace
+                    ? (current.travelMin > 0
+                      ? "；同一地點，移動約 " + current.travelMin + " 分，建議 " + fmt(departBy) +
+                        " 前出發（還剩 " + Math.round((departByMs - now) / 60000) + " 分鐘）"
+                      : "；同一地點，不用開車")
+                    : "；車程約 " + current.travelMin + " 分，建議 " + fmt(departBy) +
+                      " 前出發（還剩 " + Math.round((departByMs - now) / 60000) + " 分鐘）";
+              }
+              html += "</p>";
+            }
+            if (next.deadlineMin != null && next.day === today) {
+              var dlMs = Date.parse(next.day + "T00:00:00+09:00") + next.deadlineMin * 60000;
+              html += '<p style="margin:0.5rem 0 0;font-weight:800;color:var(--warn-text)">⚠ ' +
+                (next.fixed
+                  ? "集合期限 " + fmt(next.deadlineMin) + "（比原定開始早 " +
+                    (next.startMin - next.deadlineMin) + " 分）"
+                  : "期限型：" + fmt(next.deadlineMin) + " 前" +
+                    (next.deadlineKind === "depart" ? "離開" : "抵達") +
+                    "（可提早離開，遲到警示）") +
+                (dlMs > now
+                  ? "，距離期限還有 " + Math.round((dlMs - now) / 60000) + " 分鐘"
+                  : "，已超過期限時間！") + "</p>";
+            }
+            if (next.mapcode)
+              html += '<p class="small dim" style="margin:0.5rem 0 0">' +
+                (next.mapcodeNote ? esc(next.mapcodeNote) + " " : "") +
+                'MapCode：<span class="mono" style="font-weight:800;color:var(--text)">' +
+                esc(next.mapcode) + "</span></p>";
+            if (next.tel)
+              html += '<p class="small dim" style="margin:0.25rem 0 0">電話：<a href="' +
+                esc(telHref(next.tel)) + '" aria-label="撥打電話 ' + esc(next.tel) +
+                '" class="mono" style="font-weight:800">' + esc(next.tel) + "</a></p>";
+            html += "</div>";
+          } else {
+            html += '<p style="margin:0.75rem 0 0;font-weight:700">今天後面沒有行程了，好好休息。</p>';
+          }
+        }
+        if (beforeTrip) {
+          html += '<div style="margin-top:1rem"><button type="button" class="btn-visit" disabled ' +
+            'aria-label="我到了（旅行當天啟用）">我到了</button>' +
+            helpDetails("now-manual-how", "使用說明",
+              '<p>旅行當天（或在「資訊」開啟模擬模式）這裡會出現大按鈕：到站按「我到了」、離站按「我離開了」，系統記錄當下時間並詢問是否順延後續行程；每張行程卡上也有同樣的按鈕。</p>') +
+            "</div>";
+        }
+        var manualTarget = null;
+        if (!beforeTrip && !afterTrip) {
+          var curV = current ? visitOf(current) : null;
+          if (current && !(curV && curV.departedAt)) manualTarget = current;
+          else if (next && next.day === today) manualTarget = next;
+        }
+        if (manualTarget) {
+          html += '<div style="margin-top:1rem">' + renderVisitActions(manualTarget, true);
+          var mv = visitOf(manualTarget);
+          if (mv && mv.arrivedAt && !mv.departedAt)
+            html += '<p class="small dim" style="margin:0.25rem 0 0" aria-live="polite">已記錄 ' +
+              jstTime(new Date(mv.arrivedAt)) + " 抵達「" + esc(manualTarget.title) + "」</p>";
+          else
+            html += '<p class="small dim" style="margin:0.25rem 0 0" aria-live="polite">按了記錄現在時間（' +
+              jstTime(new Date(now)) + "）為抵達</p>";
+          html += "</div>";
+        }
+        html += '<div class="btnrow" style="margin-top:1rem">';
+        if (next)
+          html += '<a class="btn primary" href="' + esc(navUrl(next)) +
+            '" target="_blank" rel="noopener noreferrer">導航到下一站</a>';
+        if ((current || next) && !afterTrip)
+          html += '<button type="button" class="btn warn-btn" data-now-delay="' +
+            esc((current || next).id) + '">延誤調整</button>';
+        if (next)
+          html += '<button type="button" class="btn" data-goto-plan="' + next.day + '">看' +
+            esc(dayLabel(next.day)) + "行程</button>";
+        html += "</div>";
+        html += '<div class="chips" style="margin-top:1rem">' +
+          '<span class="chip">本日已花 ' + jpy(dayTotal) + esc(expensesTwdText(dayExpenses)) + "</span>" +
+          '<span class="chip">全程 ' + jpy(grandTotal) + esc(expensesTwdText(store.expenses)) + "</span>" +
+          '<span class="chip">我的照片 ' + myPhotoCount(null) + " 張</span></div>";
+        html += "</section>";
+        if (!beforeTrip && !afterTrip) {
+          var focusDay = (current || next || {}).day || today;
+          var warnings = warningsFor(dayStops(focusDay));
+          Object.keys(warnings).forEach(function (id) {
+            html += '<p class="alert" role="alert">⚠ ' + esc(warnings[id]) + "</p>";
+          });
+          html += renderSunTide(focusDay);
+        }
+        html += "</div>";
+        return html;
+      }
+
+      // ---- 影音綜整 (same player as the MVP SlideshowTab) ----
+      function buildSlides() {
+        var source = ui.reviewMode || "mixed";
+        var dayFilter = ui.reviewDay || "all";
+        var out = [];
+        STOPS.forEach(function (s) {
+          if (dayFilter !== "all" && s.day !== dayFilter) return;
+          if (source !== "mine") {
+            if (s.photo) {
+              var info = PHOTOS[s.photo] || {};
+              out.push({
+                src: "assets/photos/" + s.photo + ".jpg", title: s.title,
+                sub: dayLabel(s.day) + " " + fmt(s.startMin) + " · " + (info.caption || s.title),
+                day: s.day, mine: false
+              });
+            }
+            (s.extras || []).forEach(function (k) {
+              var einfo = PHOTOS[k] || {};
+              out.push({
+                src: "assets/photos/" + k + ".jpg",
+                title: einfo.caption || s.title,
+                sub: dayLabel(s.day) + " " + s.title + " · 細項照片",
+                day: s.day, mine: false
+              });
+            });
+          }
+          if (source !== "stops") {
+            wishItems(s.id).forEach(function (w) {
+              if (!w.photoId) return;
+              var photo = wishPhotoCache[w.photoId];
+              if (!photo || !photo.full) return;
+              out.push({
+                src: photo.full, title: w.text || s.title,
+                sub: dayLabel(s.day) + " " + s.title + " · 我的清單照片（" +
+                  wishCatLabel(w.cat) + "）",
+                day: s.day, mine: true
+              });
+            });
+            myPhotosOf(s.id).forEach(function (p) {
+              var entry = wishPhotoCache[p.photoId];
+              if (!entry || !entry.full) return;
+              out.push({
+                src: entry.full, title: p.caption || s.title,
+                sub: dayLabel(s.day) + " " + s.title + " · 我的照片",
+                day: s.day, mine: true
+              });
+            });
+          }
+        });
+        return out.filter(function (slide, i) {
+          if (slide.mine || i === 0) return true;
+          var prev = out[i - 1];
+          return !(prev && !prev.mine && prev.src === slide.src && prev.day === slide.day);
+        });
+      }
+      var reviewTimer = null;
+      function stopReviewTimer() {
+        if (reviewTimer) { clearTimeout(reviewTimer); reviewTimer = null; }
+      }
+      function scheduleReview() {
+        stopReviewTimer();
+        if (ui.tab === "video" && ui.reviewPlaying) {
+          reviewTimer = setTimeout(function () {
+            var slides = buildSlides();
+            if (slides.length > 1) {
+              ui.reviewIndex = (ui.reviewIndex + 1) % slides.length;
+              renderKeepScroll();
+            }
+          }, (ui.reviewSeconds || 3) * 1000);
+        }
+      }
+      function videoRecorderSupported() {
+        return typeof window.MediaRecorder !== "undefined" &&
+          typeof HTMLCanvasElement !== "undefined" &&
+          "captureStream" in HTMLCanvasElement.prototype;
+      }
+      var videoCancel = false;
+      function exportReviewVideo() {
+        var slides = buildSlides().slice(0, 60);
+        if (!videoRecorderSupported() || !slides.length || ui.videoExporting) return;
+        videoCancel = false;
+        ui.videoError = null;
+        ui.videoMsg = null;
+        var seconds = ui.reviewSeconds || 3;
+        var W = 1280, H = 720;
+        var canvas = document.createElement("canvas");
+        canvas.width = W; canvas.height = H;
+        var ctx = canvas.getContext("2d");
+        if (!ctx) {
+          ui.videoError = "影片匯出失敗：此裝置無法建立影片畫布。幻燈片播放仍可正常使用。";
+          renderKeepScroll();
+          return;
+        }
+        var stream = canvas.captureStream(30);
+        function cleanupStream() {
+          try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        }
+        // Prefer MP4 on iOS/iPadOS so Photos app can save & play natively
+        var mimeCandidates = isIOSLike()
+          ? ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+          : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4;codecs=avc1", "video/mp4"];
+        var mime = mimeCandidates.filter(function (m) {
+          try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; }
+        })[0];
+        var recorder;
+        try {
+          recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        } catch (e) {
+          cleanupStream();
+          ui.videoError = "影片匯出失敗：裝置不支援。幻燈片播放仍可正常使用；" +
+            "iPhone Safari 對網頁錄影支援有限，建議改用電腦瀏覽器匯出，或用 iPhone 相簿的回憶功能剪輯。";
+          renderKeepScroll();
+          return;
+        }
+        var chunks = [];
+        recorder.ondataavailable = function (e) { if (e.data.size > 0) chunks.push(e.data); };
+        var stopped = new Promise(function (resolve) { recorder.onstop = resolve; });
+        recorder.start(250);
+        function loadImage(slide) {
+          var src = slide.src;
+          var ownedUrl = null;
+          var prep = src.indexOf("data:") === 0 || src.indexOf("blob:") === 0
+            ? Promise.resolve(src)
+            : fetch(src).then(function (res) {
+                if (!res.ok) throw new Error("照片載入失敗 HTTP " + res.status);
+                return res.blob();
+              }).then(function (blob) { ownedUrl = URL.createObjectURL(blob); return ownedUrl; });
+          return prep.then(function (url) {
+            return new Promise(function (resolve, reject) {
+              var img = new Image();
+              img.onload = function () { resolve({ img: img, ownedUrl: ownedUrl }); };
+              img.onerror = function () {
+                if (ownedUrl) { try { URL.revokeObjectURL(ownedUrl); } catch (e) {} }
+                reject(new Error("照片解碼失敗"));
+              };
+              img.src = url;
+            });
+          });
+        }
+        var chain = Promise.resolve();
+        slides.forEach(function (slide, i) {
+          chain = chain.then(function () {
+            if (videoCancel) return null;
+            ui.videoExporting = "錄製中 " + (i + 1) + "/" + slides.length + "：" + slide.title;
+            renderKeepScroll();
+            return loadImage(slide).catch(function () { return { img: null, ownedUrl: null }; }).then(function (loaded) {
+              var img = loaded.img;
+              var draw = function () {
+                ctx.fillStyle = "#0c1d22";
+                ctx.fillRect(0, 0, W, H);
+                if (img) {
+                  var scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+                  var w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+                  ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+                }
+                var grad = ctx.createLinearGradient(0, H - 180, 0, H);
+                grad.addColorStop(0, "rgba(0,0,0,0)");
+                grad.addColorStop(1, "rgba(0,0,0,0.78)");
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, H - 180, W, 180);
+                ctx.fillStyle = "#ffffff";
+                ctx.font = "bold 44px sans-serif";
+                ctx.fillText(slide.title.slice(0, 30), 48, H - 84, W - 96);
+                ctx.font = "30px sans-serif";
+                ctx.fillStyle = "rgba(255,255,255,0.85)";
+                ctx.fillText(slide.sub.slice(0, 42), 48, H - 38, W - 96);
+              };
+              var startAt = performance.now();
+              return new Promise(function (resolve) {
+                var done = false;
+                function finishSlide() {
+                  if (done) return;
+                  done = true;
+                  if (loaded.ownedUrl) { try { URL.revokeObjectURL(loaded.ownedUrl); } catch (e) {} }
+                  resolve();
+                }
+                // Guard timeout prevents rAF stall if phone locks screen mid-export
+                var guard = setTimeout(finishSlide, seconds * 1000 + 400);
+                var frame = function () {
+                  if (done) return;
+                  draw();
+                  if (performance.now() - startAt >= seconds * 1000 || videoCancel) {
+                    clearTimeout(guard);
+                    finishSlide();
+                  } else {
+                    requestAnimationFrame(frame);
+                  }
+                };
+                frame();
+              });
+            });
+          });
+        });
+        chain.then(function () {
+          try { if (recorder.state !== "inactive") recorder.stop(); } catch (e) {}
+          return stopped;
+        }).then(function () {
+          cleanupStream();
+          ui.videoExporting = null;
+          if (videoCancel) {
+            ui.videoMsg = "已取消錄製，沒有產生影片檔。";
+            renderKeepScroll();
+            return;
+          }
+          var type = recorder.mimeType || mime || "video/webm";
+          var ext = type.indexOf("mp4") >= 0 ? "mp4" : "webm";
+          setPendingExport("video",
+            "沖繩旅遊回顧_" + exportStamp() + "." + ext,
+            new Blob(chunks, { type: type }), type.split(";")[0],
+            { summary: "回顧影片內容：" + slides.length + " 張、每張 " + seconds +
+              " 秒，" + ext.toUpperCase() + " 格式。" });
+          renderKeepScroll();
+        }).catch(function (e) {
+          cleanupStream();
+          ui.videoExporting = null;
+          ui.videoError = "影片匯出失敗：" + ((e && e.message) || "裝置不支援") +
+            "。幻燈片播放仍可正常使用；" +
+            "iPhone Safari 對網頁錄影支援有限，建議改用電腦瀏覽器匯出，或用 iPhone 相簿的回憶功能剪輯。";
+          renderKeepScroll();
+        });
+      }
+      function renderVideo() {
+        var slides = buildSlides();
+        if (ui.reviewIndex >= slides.length) ui.reviewIndex = 0;
+        var slide = slides[ui.reviewIndex] || null;
+        var html = '<div class="stack">';
+        html += '<section class="card" aria-label="影音綜整"><h2>旅程影音綜整</h2>';
+        html += '<p class="small dim" style="margin:0.25rem 0 0">共 ' + slides.length +
+          " 張，依行程順序播放。" +
+          (myPhotoCount(null) === 0 ? "還沒上傳自己的照片，先播放景點照片。" : "") + "</p>";
+        html += '<div class="review-mode" role="group" aria-label="照片來源">';
+        [["mixed", "混合"], ["mine", "只看我的實拍"], ["stops", "景點照片"]].forEach(function (pair) {
+          html += '<button type="button" class="btn' +
+            (ui.reviewMode === pair[0] ? " primary" : "") +
+            '" data-review-mode="' + pair[0] + '" aria-pressed="' +
+            (ui.reviewMode === pair[0]) + '">' + pair[1] + "</button>";
+        });
+        html += '<label class="small" style="font-weight:700">日期 ' +
+          '<select class="input" style="width:auto;display:inline-block" data-review-day="1" aria-label="影音日期篩選">' +
+          '<option value="all"' + (ui.reviewDay === "all" ? " selected" : "") + ">全部六天</option>";
+        DAYS.forEach(function (d) {
+          html += '<option value="' + d.day + '"' +
+            (ui.reviewDay === d.day ? " selected" : "") + ">" +
+            esc(d.short) + " " + esc(d.label) + "</option>";
+        });
+        html += '</select></label><label class="small" style="font-weight:700">每張 ' +
+          '<select class="input" style="width:auto;display:inline-block" data-review-seconds="1" aria-label="每張播放秒數">';
+        [2, 3, 5].forEach(function (s) {
+          html += '<option value="' + s + '"' +
+            (ui.reviewSeconds === s ? " selected" : "") + ">" + s + " 秒</option>";
+        });
+        html += "</select></label></div>";
+        if (slide) {
+          html += '<div class="review-player" id="review-player">' +
+            '<img src="' + esc(slide.src) + '" alt="' + esc(slide.title) + '" />' +
+            '<div class="review-caption"><p class="review-title">' + esc(slide.title) +
+            '</p><p class="review-sub">' + esc(slide.sub) + "</p></div>" +
+            '<span class="review-count mono">' + (ui.reviewIndex + 1) + "/" +
+            slides.length + "</span></div>";
+          html += '<div class="btnrow">' +
+            '<button type="button" class="btn" data-review-step="-1" aria-label="上一張">← 上一張</button>' +
+            '<button type="button" class="btn primary" data-review-play="1" aria-label="' +
+            (ui.reviewPlaying ? "暫停播放" : "播放幻燈片") + '">' +
+            (ui.reviewPlaying ? "暫停" : "播放") + "</button>" +
+            '<button type="button" class="btn" data-review-step="1" aria-label="下一張">下一張 →</button>' +
+            '<button type="button" class="btn" data-review-fullscreen="1" aria-label="全螢幕播放">全螢幕</button></div>';
+        } else {
+          html += '<p style="margin:1rem 0 0;font-weight:700">這個篩選沒有照片。' +
+            (ui.reviewMode === "mine"
+              ? "先到行程卡「我的照片」上傳，或切換到「景點照片」。" : "") + "</p>";
+        }
+        html += '<div style="margin-top:1.25rem;border-top:2px dashed var(--border);padding-top:1rem">' +
+          "<h3>匯出回顧影片</h3>";
+        if (videoRecorderSupported()) {
+          html += '<p class="small dim" style="margin:0.25rem 0 0">最多前 60 張、每張 ' +
+            ui.reviewSeconds + " 秒，錄製時保持畫面開啟。錄製完成後，還要按「分享／儲存影片檔」才算存到手機。</p>";
+          html += helpDetails("video-export-how", "影片匯出說明",
+            '<p>在這支裝置上即時錄製幻燈片成影片，格式依瀏覽器支援為 WebM 或 MP4。iPhone Safari 支援度不一，若失敗請改用電腦瀏覽器開啟本頁匯出。</p>');
+          html += '<div class="btnrow"><button type="button" class="btn warn-btn" data-video-export="1"' +
+            (ui.videoExporting || !slides.length ? " disabled" : "") + ">" +
+            (ui.videoExporting ? "錄製中…" : "匯出影片") + "</button>" +
+            (ui.videoExporting
+              ? '<button type="button" class="btn" data-video-cancel="1">取消錄製</button>' : "") +
+            "</div>";
+          if (ui.videoExporting)
+            html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" aria-live="polite">' +
+              esc(ui.videoExporting) + "</p>";
+          if (ui.pendingExport && ui.pendingExport.kind === "video")
+            html += renderPendingExport();
+          if (ui.videoMsg)
+            html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--accent)" aria-live="polite">' +
+              esc(ui.videoMsg) + "</p>";
+        } else {
+          html += '<p class="small dim" style="margin:0.25rem 0 0">此瀏覽器不支援網頁錄影，無法直接匯出影片；播放與全螢幕仍可使用。</p>';
+          html += helpDetails("video-export-how", "影片匯出說明",
+            '<p>想做成影片：用電腦 Chrome 開啟本頁匯出，或把「備份」匯出的照片用 iPhone 相簿「回憶」剪輯。</p>');
+        }
+        if (ui.videoError)
+          html += '<p role="alert" class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--warn-text)">' +
+            esc(ui.videoError) + "</p>";
+        html += "</div></section></div>";
+        return html;
+      }
+
+      // ---- expense export ----
+      function exportRows() {
+        return store.expenses.slice().sort(function (a, b) {
+          return a.day < b.day ? -1 : a.day > b.day ? 1 : a.id - b.id;
+        }).map(function (e) {
+          var stop = STOPS.filter(function (s) { return s.id === e.stopId; })[0];
+          return {
+            day: e.day, category: e.category, stop: stop ? stop.title : "",
+            stopId: e.stopId || null,
+            amountJpy: e.amountJpy,
+            amountTwd: expenseTwd(e),
+            payment: e.payment === "刷卡" ? "刷卡" : "現金",
+            taxMode: e.taxMode === "excl" ? "excl" : "incl",
+            rateJpyToTwd: e.rateJpyToTwd || null,
+            note: e.note || ""
+          };
+        });
+      }
+      function wishlistRows(withPhotoData, photoDataMap) {
+        var rows = [];
+        STOPS.forEach(function (s) {
+          wishItems(s.id).forEach(function (w) {
+            var photo = w.photoId ? wishPhotoCache[w.photoId] : null;
+            var row = {
+              day: s.day, stop: s.title, stopId: s.id, category: wishCatLabel(w.cat),
+              cat: w.cat, itemId: w.id,
+              text: w.text || "", done: !!w.done,
+              hasPhoto: !!w.photoId, photoId: w.photoId || null
+            };
+            if (withPhotoData) {
+              row.photoDataUrl = (photoDataMap && w.photoId) ? (photoDataMap[w.photoId] || null) : null;
+              if (w.photoId && !row.photoDataUrl) row.photoMissing = true;
+            }
+            rows.push(row);
+          });
+        });
+        return rows;
+      }
+      // ---- ZIP backup (same shape as the MVP version) ----
+      // Primary backup = ZIP holding backup.json + checklist-photos/
+      // photo files + CSVs; restore accepts that ZIP directly (no
+      // manual unzip) or a plain JSON backup. Store-only writer and
+      // store/deflate reader, no dependency, so it also works offline.
+      var CRC_TABLE = (function () {
+        var table = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) {
+          var c = n;
+          for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+          table[n] = c >>> 0;
+        }
+        return table;
+      })();
+      function crc32(data) {
+        var c = 0xffffffff;
+        for (var i = 0; i < data.length; i++)
+          c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      }
+      function blobToBytes(blob) {
+        if (blob.arrayBuffer) return blob.arrayBuffer().then(function (buf) {
+          return new Uint8Array(buf);
+        });
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { resolve(new Uint8Array(r.result)); };
+          r.onerror = function () { reject(r.error || new Error("read blob failed")); };
+          r.readAsArrayBuffer(blob);
+        });
+      }
+      function zipStore(files) {
+        var enc = new TextEncoder();
+        var chunks = [], central = [], offset = 0;
+        files.forEach(function (f) {
+          var nameBytes = enc.encode(f.name);
+          var crc = crc32(f.data);
+          var local = new DataView(new ArrayBuffer(30));
+          local.setUint32(0, 0x04034b50, true);
+          local.setUint16(4, 20, true);
+          local.setUint16(6, 0x0800, true); // UTF-8 filename
+          local.setUint16(8, 0, true); // store
+          local.setUint32(14, crc, true);
+          local.setUint32(18, f.data.length, true);
+          local.setUint32(22, f.data.length, true);
+          local.setUint16(26, nameBytes.length, true);
+          chunks.push(new Uint8Array(local.buffer), nameBytes, f.data);
+          var cen = new DataView(new ArrayBuffer(46));
+          cen.setUint32(0, 0x02014b50, true);
+          cen.setUint16(4, 20, true);
+          cen.setUint16(6, 20, true);
+          cen.setUint16(8, 0x0800, true);
+          cen.setUint32(16, crc, true);
+          cen.setUint32(20, f.data.length, true);
+          cen.setUint32(24, f.data.length, true);
+          cen.setUint16(28, nameBytes.length, true);
+          cen.setUint32(42, offset, true);
+          central.push(new Uint8Array(cen.buffer), nameBytes);
+          offset += 30 + nameBytes.length + f.data.length;
+        });
+        var centralSize = central.reduce(function (a, c) { return a + c.length; }, 0);
+        var end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0, 0x06054b50, true);
+        end.setUint16(8, files.length, true);
+        end.setUint16(10, files.length, true);
+        end.setUint32(12, centralSize, true);
+        end.setUint32(16, offset, true);
+        return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]),
+          { type: "application/zip" });
+      }
+      function normalizeZipName(name) {
+        return String(name || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+      }
+      function listZipEntries(bytes) {
+        var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        var eocd = -1;
+        var minPos = Math.max(0, bytes.length - 22 - 0xffff);
+        for (var i = bytes.length - 22; i >= minPos; i--) {
+          if (view.getUint32(i, true) !== 0x06054b50) continue;
+          if (i + 22 + view.getUint16(i + 20, true) === bytes.length) { eocd = i; break; }
+        }
+        if (eocd < 0)
+          throw new Error("這個檔案不是完整的 ZIP 備份檔（找不到目錄），請確認檔案有完整下載。");
+        var count = view.getUint16(eocd + 10, true);
+        var centralOffset = view.getUint32(eocd + 16, true);
+        if (count > 5000) throw new Error("ZIP 內檔案太多，不像本程式的備份檔。");
+        if (centralOffset >= bytes.length)
+          throw new Error("ZIP 備份檔損壞（目錄位置不正確）。");
+        var decoder = new TextDecoder("utf-8");
+        var entries = [], pos = centralOffset, total = 0;
+        for (var n = 0; n < count; n++) {
+          if (pos + 46 > bytes.length || view.getUint32(pos, true) !== 0x02014b50)
+            throw new Error("ZIP 備份檔損壞（目錄讀取失敗）。");
+          var method = view.getUint16(pos + 10, true);
+          var crc = view.getUint32(pos + 16, true);
+          var compressedSize = view.getUint32(pos + 20, true);
+          var size = view.getUint32(pos + 24, true);
+          var nameLen = view.getUint16(pos + 28, true);
+          var extraLen = view.getUint16(pos + 30, true);
+          var commentLen = view.getUint16(pos + 32, true);
+          var localOffset = view.getUint32(pos + 42, true);
+          if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff)
+            throw new Error("這個 ZIP 太大（ZIP64 格式），本程式無法直接讀取；請先解壓後選 backup.json 還原文字與清單（照片需選原 ZIP）。");
+          if (size > 256 * 1024 * 1024)
+            throw new Error("ZIP 內有單一檔案過大，不像本程式的備份檔。");
+          total += size;
+          if (total > 512 * 1024 * 1024)
+            throw new Error("ZIP 內容總量過大，無法在手機上直接還原。");
+          var name = normalizeZipName(decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)));
+          pos += 46 + nameLen + extraLen + commentLen;
+          if (!name || name.slice(-1) === "/" || name.indexOf("__MACOSX/") === 0) continue;
+          entries.push({ name: name, method: method, crc: crc,
+            compressedSize: compressedSize, size: size, localOffset: localOffset });
+        }
+        return entries;
+      }
+      function extractZipEntry(bytes, entry) {
+        var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        var pos = entry.localOffset;
+        if (pos + 30 > bytes.length || view.getUint32(pos, true) !== 0x04034b50)
+          return Promise.reject(new Error("ZIP 內檔案損壞：" + entry.name));
+        var nameLen = view.getUint16(pos + 26, true);
+        var extraLen = view.getUint16(pos + 28, true);
+        var start = pos + 30 + nameLen + extraLen;
+        var compressed = bytes.subarray(start, start + entry.compressedSize);
+        if (compressed.length !== entry.compressedSize)
+          return Promise.reject(new Error("ZIP 內檔案不完整：" + entry.name));
+        var dataP;
+        if (entry.method === 0) {
+          dataP = Promise.resolve(new Uint8Array(compressed));
+        } else if (entry.method === 8) {
+          if (typeof DecompressionStream === "undefined")
+            return Promise.reject(new Error("這支手機的瀏覽器不支援直接解壓 ZIP，請先解壓後選 backup.json 還原文字與清單。"));
+          var stream = new Blob([compressed]).stream()
+            .pipeThrough(new DecompressionStream("deflate-raw"));
+          dataP = new Response(stream).arrayBuffer().then(function (buf) {
+            return new Uint8Array(buf);
+          });
+        } else {
+          return Promise.reject(new Error("ZIP 內檔案用了不支援的壓縮方式：" + entry.name + "，請先解壓後選 backup.json 還原。"));
+        }
+        return dataP.then(function (data) {
+          if (data.length !== entry.size || crc32(data) !== entry.crc)
+            throw new Error("ZIP 內檔案損壞（校驗不符）：" + entry.name);
+          return data;
+        });
+      }
+      function photoExt(blob) {
+        var t = (blob && blob.type) || "";
+        if (t.indexOf("png") >= 0) return "png";
+        if (t.indexOf("webp") >= 0) return "webp";
+        return "jpg";
+      }
+      function mimeForName(name) {
+        if (/\.png$/i.test(name)) return "image/png";
+        if (/\.webp$/i.test(name)) return "image/webp";
+        return "image/jpeg";
+      }
+      function exportStamp() {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+      }
+      // Two-step export (same as MVP): step 1 only generates the file and
+      // shows its name/size/counts; nothing is downloaded and the last-
+      // backup time is NOT recorded yet. Step 2 hands the file out via
+      // the system share sheet （分享／儲存備份檔） or the visible download
+      // link; only a completed handoff records the backup. Cancelling
+      // the share sheet keeps the panel and the backup reminder.
+      function clearPendingExport() {
+        if (ui.pendingExport && ui.pendingExport.url) {
+          try { URL.revokeObjectURL(ui.pendingExport.url); } catch (e) {}
+        }
+        ui.pendingExport = null;
+      }
+      function isIOSLike() {
+        var ua = navigator.userAgent || "";
+        return /iP(hone|ad|od)/.test(ua) ||
+          (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      }
+      function setPendingExport(kind, name, content, type, meta) {
+        clearPendingExport();
+        ui.backupText = null; // a fresh file supersedes any older text copy
+        var blob = (typeof Blob !== "undefined" && content instanceof Blob)
+          ? content : new Blob([content], { type: type });
+        // File type must be a bare MIME type: "application/json;charset=…"
+        // makes iOS Safari's canShare() reject the file, hiding the
+        // share/save button. ZIP stays application/zip.
+        var fileType = String(type || blob.type || "application/octet-stream").split(";")[0].trim();
+        var file = null;
+        try { file = new File([blob], name, { type: fileType }); } catch (e) { file = null; }
+        ui.pendingExport = {
+          kind: kind, name: name, blob: blob, file: file, fileType: fileType,
+          url: URL.createObjectURL(blob), size: blob.size,
+          expenseCount: meta.expenseCount || 0,
+          wishlistCount: meta.wishlistCount || 0,
+          photoCount: meta.photoCount || 0,
+          missingCount: meta.missingCount || 0,
+          summary: meta.summary || null,
+          snapshot: meta.snapshot || null,
+          handedOff: false, sharing: false,
+          awaitingConfirm: false, shareFailed: false
+        };
+        ui.exportMsg = null;
+      }
+      // Variants of the same kept File/blob, tried in order, in case
+      // iOS rejects the Chinese file name or one ZIP MIME spelling.
+      function shareFileVariants(p) {
+        var out = [];
+        function add(file) {
+          if (file && !out.some(function (f) { return f.name === file.name && f.type === file.type; }))
+            out.push(file);
+        }
+        add(p.file);
+        var ext = p.kind === "zip" ? "zip" : p.kind === "json" ? "json" : "csv";
+        var asciiName = "okinawa-backup_" + exportStamp() + "." + ext;
+        try { add(new File([p.blob], asciiName, { type: p.fileType })); } catch (e) {}
+        if (p.kind === "zip") {
+          try { add(new File([p.blob], asciiName, { type: "application/x-zip-compressed" })); } catch (e) {}
+        }
+        return out;
+      }
+      function pickShareFile(p) {
+        var variants = shareFileVariants(p);
+        if (navigator.canShare) {
+          for (var i = 0; i < variants.length; i++) {
+            try {
+              if (navigator.canShare({ files: [variants[i]] })) return variants[i];
+            } catch (e) {}
+          }
+          return null;
+        }
+        return variants[0] || null;
+      }
+      function canSharePendingExport() {
+        var p = ui.pendingExport;
+        if (!p || !p.file || !navigator.share) return false;
+        return !!pickShareFile(p);
+      }
+      // The share/save button is offered only when the browser says
+      // this file can actually be shared. Inside the shared-link
+      // embedded view (wife's iPhone, 2026-12-16) navigator.share
+      // exists but the tap is rejected — the outer page does not
+      // delegate the web-share permission — so presenting it as the
+      // primary red button sent her into a dead end. When canShare()
+      // says no, or a tap already failed (shareFailed), the panel
+      // promotes the routes that work in this view instead: open the
+      // file in a new tab and save it from Safari there, or copy the
+      // complete backup as text into Notes.
+      function shareOffered() {
+        var p = ui.pendingExport;
+        if (!p || !p.file || !navigator.share || p.shareFailed) return false;
+        return canSharePendingExport();
+      }
+      function markExportHandedOff(how) {
+        var p = ui.pendingExport;
+        if (!p) return;
+        p.handedOff = true;
+        p.awaitingConfirm = false;
+        var isBackup = p.kind === "zip" || p.kind === "json";
+        if (isBackup && p.snapshot) markBackupDone(p.snapshot);
+        ui.exportMsg = how === "share"
+          ? "✓ 已完成分享：" + p.name + "（" + fmtBytes(p.size) + "）。" +
+            (isBackup ? "已記錄為上次備份；若剛才選的是「儲存到檔案」，可到「檔案」App 確認。" : "")
+          : how === "confirm"
+          ? "✓ 已確認存好：" + p.name + "（" + fmtBytes(p.size) + "）。" +
+            (isBackup ? "已記錄為上次備份。" : "")
+          : "✓ 已觸發下載：" + p.name + "（" + fmtBytes(p.size) + "）。" +
+            (isBackup ? "已記錄為上次備份；請到下載清單或「檔案」App 確認真的存好了，沒存成請再按一次。" : "請到下載清單確認。");
+      }
+      function sharePendingExport() {
+        var p = ui.pendingExport;
+        if (!p || p.sharing) return;
+        if (!navigator.share || !p.file) {
+          p.shareFailed = true;
+          ui.exportMsg = "這個瀏覽器不支援分享檔案，備份檔還沒儲存、上次備份時間未更新。請改按下方紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」；或按「改用複製備份文字」貼到備忘錄。存好後回本頁按「我已確認存好了」。";
+          render();
+          return;
+        }
+        // navigator.share must run synchronously inside the tap:
+        // no render() (which replaces the tapped button) before it,
+        // and files only — adding title can make iOS reject the share.
+        var file = pickShareFile(p) || p.file;
+        p.sharing = true;
+        var sharePromise;
+        try {
+          sharePromise = navigator.share({ files: [file] });
+        } catch (err) {
+          p.sharing = false;
+          p.shareFailed = true;
+          ui.exportMsg = "分享選單打不開，備份檔還沒儲存、上次備份時間未更新。請改按下方紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」；或按「改用複製備份文字」貼到備忘錄。存好後回本頁按「我已確認存好了」。";
+          render();
+          return;
+        }
+        Promise.resolve(sharePromise).then(function () {
+          p.sharing = false;
+          if (ui.pendingExport === p) markExportHandedOff("share");
+          render();
+        }).catch(function (err) {
+          p.sharing = false;
+          if (ui.pendingExport !== p) { render(); return; }
+          if (err && err.name === "AbortError") {
+            ui.exportMsg = "已取消分享，備份檔還沒儲存，上次備份時間未更新、備份提醒會保留。請再按「分享／儲存備份檔」選「儲存到檔案」。";
+          } else {
+            p.shareFailed = true;
+            ui.exportMsg = "分享選單打不開，備份檔還沒儲存、上次備份時間未更新（不是你按錯）。請改按下方紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」；或按「改用複製備份文字」貼到備忘錄。存好後回本頁按「我已確認存好了」。";
+          }
+          render();
+        });
+      }
+      function downloadPendingExportClicked() {
+        // The visible <a download> performs the download itself.
+        // On iPhone/iPad Safari inside the shared-link view that click
+        // can silently do nothing (no file in Files), so it must NOT
+        // record a backup: wait for share completion or the explicit
+        // 「我已確認存好了」 confirmation instead.
+        var p = ui.pendingExport;
+        if (!p) return;
+        if (isIOSLike()) {
+          p.awaitingConfirm = true;
+          setTimeout(function () {
+            if (ui.pendingExport !== p || p.handedOff) return;
+            ui.exportMsg = "已嘗試下載，但 iPhone 不一定會真的存檔，上次備份尚未記錄。請到「檔案」App 確認有沒有 " + p.name + "；沒有的話，長按「在新分頁開啟備份檔」選「下載連結的檔案」，或先按「分享／儲存備份檔」選「儲存到檔案」。確定存好後按「我已確認存好了」。";
+            render();
+          }, 600);
+          return;
+        }
+        setTimeout(function () {
+          if (ui.pendingExport === p) { markExportHandedOff("download"); render(); }
+        }, 600);
+      }
+      function openPendingExportClicked() {
+        var p = ui.pendingExport;
+        if (!p || p.handedOff) return;
+        p.awaitingConfirm = true;
+        setTimeout(function () {
+          if (ui.pendingExport !== p || p.handedOff) return;
+          ui.exportMsg = "備份檔已在新分頁開啟（若沒跳出，請長按該連結選「下載連結的檔案」）。在新分頁用 Safari 分享選「儲存到檔案」存好後，回本頁按「我已確認存好了」，才會記錄上次備份。";
+          render();
+        }, 600);
+      }
+      function confirmPendingExportSaved() {
+        var p = ui.pendingExport;
+        if (!p || p.handedOff) return;
+        markExportHandedOff("confirm");
+        render();
+      }
+      function closePendingExport() {
+        var p = ui.pendingExport;
+        if (!p) return;
+        var wasHandedOff = p.handedOff;
+        clearPendingExport();
+        if (!wasHandedOff)
+          ui.exportMsg = "備份檔已關閉、尚未確認儲存，上次備份時間未更新、備份提醒會保留。需要時請重新按「匯出完整備份 ZIP」產生，存好後記得按「我已確認存好了」或用分享選「儲存到檔案」。";
+        render();
+      }
+      function renderPendingExport() {
+        var p = ui.pendingExport;
+        if (!p) return "";
+        var canShare = shareOffered();
+        var ios = isIOSLike();
+        var showOpen = ios || p.shareFailed || !canShare;
+        // Share sheet unavailable in this view (canShare said no, or a
+        // tap already failed): the new-tab route becomes the primary
+        // action and the dead share button disappears.
+        var shareBlocked = !canShare && !p.handedOff && (ios || p.shareFailed);
+        var isBackupFile = p.kind === "zip" || p.kind === "json";
+        var html = '<div class="export-ready" role="status" aria-label="備份檔已產生">' +
+          "<h3>" + (p.handedOff ? "✓ 檔案已交出"
+            : p.awaitingConfirm ? "⚠ 備份檔尚未確認存好"
+            : "✓ 備份檔已產生，尚未儲存") + "</h3>" +
+          "<p>" + (p.summary ? esc(p.summary)
+            : p.kind === "zip"
+            ? "完整備份 ZIP 內容：記帳 " + p.expenseCount + " 筆、我的清單 " + p.wishlistCount +
+              " 項、清單照片 " + p.photoCount + " 張（backup.json＋照片檔＋CSV）。之後在下方「從備份還原」直接選這份 ZIP 即可還原，不必解壓。"
+            : p.kind === "json"
+            ? "JSON 備份內容：記帳 " + p.expenseCount + " 筆、我的清單 " + p.wishlistCount +
+              " 項、清單照片 " + p.photoCount + " 張。"
+            : "CSV 內容：記帳 " + p.expenseCount + " 筆、我的清單 " + p.wishlistCount + " 項（不含完整照片）。") +
+          (p.missingCount > 0
+            ? "<br><strong>⚠ 有 " + p.missingCount + " 張照片讀不到、未包含在備份中，請先按「重新讀取照片」或檢查開啟方式。</strong>"
+            : "") + "</p>" +
+          "<p><strong>" + esc(p.name) + "（" + fmtBytes(p.size) + "）</strong></p>" +
+          (p.handedOff
+            ? "<p>若剛才選的是「儲存到檔案」，可到「檔案」App 確認；需要再存一份可再按下方按鈕。</p>"
+            : shareBlocked
+            ? "<p><strong>分享選單打不開</strong>，請改這樣存：① 按下方紅色「在新分頁開啟備份檔」；② 在新分頁用 Safari 的分享選「儲存到檔案」（或長按該按鈕選「下載連結的檔案」）；③ 回本頁按「我已確認存好了」。新分頁也存不了時，按「改用複製備份文字」，把完整備份貼到「備忘錄」保存，之後可在下方「貼上備份文字還原」救回。只按「下載備份檔」不一定會真的存檔，所以不會記錄上次備份。</p>"
+            : ios
+            ? "<p>iPhone 請優先按「分享／儲存備份檔」，在分享選單選「儲存到檔案」。若分享選單沒出現，改按「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」；或按「改用複製備份文字」貼到備忘錄。只按「下載備份檔」在這個開啟方式下可能不會真的存檔，所以不會記錄上次備份；確定在「檔案」App 看到檔案後，再按「我已確認存好了」。</p>"
+            : "<p>請按下方「" + (canShare ? "分享／儲存備份檔" : "下載備份檔") + "」" +
+              (canShare ? "，選「儲存到檔案」" : "") +
+              "才算備份完成；只產生檔案不會記錄上次備份，取消分享備份提醒也會保留。</p>") +
+          '<div class="btnrow">' +
+          (canShare
+            ? '<button type="button" class="btn primary" data-export-share="1"' +
+              (p.sharing ? " disabled" : "") + ">" +
+              (p.sharing ? "開啟分享選單中…" : p.handedOff ? "再分享／儲存備份檔一次" : "分享／儲存備份檔") + "</button>"
+            : "") +
+          (showOpen
+            ? '<a class="btn' + (canShare ? "" : " primary") + '" data-export-open="1" href="' +
+              esc(p.url) + '" target="_blank" rel="noopener">在新分頁開啟備份檔</a>'
+            : "") +
+          '<a class="btn' + (canShare || showOpen ? "" : " primary") + '" data-export-download="1" href="' +
+          esc(p.url) + '" download="' + esc(p.name) + '">' +
+          (p.handedOff ? "再次下載檔案" : "下載備份檔") + "</a>" +
+          // Copy-as-text route for views where both the share sheet
+          // and downloads are blocked: the complete backup (photos
+          // embedded) goes to Notes and restores via paste below.
+          (isBackupFile && !p.handedOff && (ios || p.shareFailed)
+            ? '<button type="button" class="btn" data-export-text="1"' +
+              (ui.exportBusy ? " disabled" : "") + ">改用複製備份文字</button>"
+            : "") +
+          // Always offer the explicit confirmation on iOS (and after
+          // opening the fallback link elsewhere): a long-press save
+          // may not fire click, so gating this on awaitingConfirm
+          // could leave a saved file with no way to record it. It is
+          // the primary (red) button only after a save route was
+          // actually attempted, so two red buttons never compete.
+          ((ios || p.awaitingConfirm || p.shareFailed) && !p.handedOff
+            ? '<button type="button" class="btn' + (p.awaitingConfirm ? " primary" : "") +
+              '" data-export-confirm-saved="1">我已確認存好了</button>'
+            : "") +
+          '<button type="button" class="btn" data-export-close="1">關閉</button>' +
+          "</div></div>";
+        return html;
+      }
+      // Complete backup as copyable text: the fallback that needs no
+      // share sheet and no download permission. The user copies it
+      // into Notes (or a cloud doc) and restores later by pasting it
+      // into 「貼上備份文字還原」 below. Copying alone does not record
+      // the backup — only the explicit 「我已貼上存好了」 does, same
+      // rule as the file routes.
+      function renderBackupText() {
+        var t = ui.backupText;
+        if (!t) return "";
+        return '<div class="export-ready" role="status" aria-label="備份文字已產生">' +
+          "<h3>" + (t.copied ? "✓ 已複製，還差貼上保存" : "完整備份文字（約 " + fmtBytes(t.size) + "，含照片）") + "</h3>" +
+          "<p>① 按「全選複製備份文字」；② 開「備忘錄」新增一則、長按貼上，標題可寫「沖繩備份 " +
+          esc(exportStamp()) + "」；③ 回本頁按「我已貼上存好了」，才會記錄上次備份。" +
+          "之後要還原時，把備忘錄裡整段文字複製回來，貼到下方「貼上備份文字還原」即可。" +
+          (t.missingCount > 0
+            ? "<br><strong>⚠ 有 " + t.missingCount + " 張照片讀不到、未包含在這份文字備份中。</strong>"
+            : "") + "</p>" +
+          '<textarea class="input" id="backup-text" readonly rows="5" aria-label="完整備份文字" ' +
+          'style="font-size:0.75rem;line-height:1.5;word-break:break-all">' + esc(t.text) + "</textarea>" +
+          '<div class="btnrow">' +
+          '<button type="button" class="btn' + (t.copied ? "" : " primary") +
+          '" data-backup-text-copy="1">全選複製備份文字</button>' +
+          '<button type="button" class="btn' + (t.copied ? " primary" : "") +
+          '" data-backup-text-confirm="1">我已貼上存好了</button>' +
+          '<button type="button" class="btn" data-backup-text-close="1">關閉</button>' +
+          "</div></div>";
+      }
+      function copyBackupText() {
+        var t = ui.backupText;
+        var ta = document.getElementById("backup-text");
+        if (!t || !ta) return;
+        // Synchronous select+copy inside the tap: the async clipboard
+        // API is permission-gated in the shared-link embedded view,
+        // and a copy attempted after async packing loses the gesture.
+        ta.focus();
+        ta.select();
+        try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        if (ok) {
+          t.copied = true;
+          ui.exportMsg = "✓ 已複製完整備份文字（約 " + fmtBytes(t.size) +
+            "）。請現在開「備忘錄」貼上保存，貼好後回本頁按「我已貼上存好了」；還沒貼上之前不要複製其他東西。";
+          render();
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(t.text).then(function () {
+            t.copied = true;
+            ui.exportMsg = "✓ 已複製完整備份文字（約 " + fmtBytes(t.size) +
+              "）。請現在開「備忘錄」貼上保存，貼好後回本頁按「我已貼上存好了」。";
+            render();
+          }, function () {
+            ui.exportMsg = "自動複製被這個開啟方式擋下了，上次備份未記錄。請長按上方文字框選「全選」再選「複製」，貼到備忘錄後按「我已貼上存好了」。";
+            render();
+          });
+          return;
+        }
+        ui.exportMsg = "自動複製被這個開啟方式擋下了，上次備份未記錄。請長按上方文字框選「全選」再選「複製」，貼到備忘錄後按「我已貼上存好了」。";
+        render();
+      }
+      function confirmBackupTextSaved() {
+        var t = ui.backupText;
+        if (!t) return;
+        if (t.snapshot) markBackupDone(t.snapshot);
+        var p = ui.pendingExport;
+        if (p && (p.kind === "zip" || p.kind === "json")) {
+          p.handedOff = true;
+          p.awaitingConfirm = false;
+        }
+        ui.backupText = null;
+        ui.exportMsg = "✓ 已確認備份文字貼上存好（約 " + fmtBytes(t.size) +
+          "，含照片），已記錄為上次備份。還原時把那段文字貼到下方「貼上備份文字還原」。";
+        render();
+      }
+      function doExport(kind) {
+        if (ui.exportBusy) return;
+        if (ui.simEnabled) { ui.exportMsg = SIM_BLOCK_MSG; render(); return; }
+        if (!wishPhotosLoaded || !wishPhotoLoadOk) {
+          ui.exportMsg = "正在讀取清單照片，稍等一下…";
+          render();
+          loadWishPhotos().then(function () { doExportNow(kind); });
+          return;
+        }
+        doExportNow(kind);
+      }
+      function csvCell(v) {
+        var t = String(v == null ? "" : v);
+        if (/^\s*[=+\-@\t\r]/.test(t)) t = "'" + t; // spreadsheet formula guard
+        return '"' + t.replace(/"/g, '""') + '"';
+      }
+      // CSV builders — same headers as the MVP version （待同步 column is
+      // always blank here: the share version has no sync queue).
+      function toCsvText(rows) {
+        return "\ufeff" + rows.map(function (r) {
+          return r.map(csvCell).join(",");
+        }).join("\r\n");
+      }
+      function expensesCsvText() {
+        var rows = [["日期", "行程點", "分類", "金額(日圓)", "含稅/未稅", "付款方式", "鎖定匯率", "備註", "待同步"]];
+        exportRows().forEach(function (r) {
+          rows.push([r.day, r.stop, r.category, r.amountJpy,
+            r.taxMode === "excl" ? "未稅" : "含稅", r.payment,
+            r.rateJpyToTwd == null ? "" : r.rateJpyToTwd, r.note, ""]);
+        });
+        return toCsvText(rows);
+      }
+      function epochJstText(ms) {
+        if (ms == null) return "";
+        return new Intl.DateTimeFormat("zh-TW", {
+          timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", hour12: false
+        }).format(new Date(ms));
+      }
+      function itineraryCsvText() {
+        var rows = [["日期", "順序", "永久代碼", "開始", "結束", "行程點", "MapCode",
+          "MapCode說明", "電話", "電話說明", "停車場導航", "停車場MapCode", "期限",
+          "期限類型", "可壓縮緩衝(分)", "略過", "FunPASS", "不可提早離開", "車程(分)",
+          "緯度", "經度", "定位判定半徑(公尺)", "實際抵達", "實際離開",
+          "首次發現(間歇判定)", "最後在範圍內(間歇判定)", "備註"]];
+        STOPS.forEach(function (s) {
+          var actual = actualMinOf(s);
+          var v = geoVisit(s.id) || {};
+          rows.push([s.day, s.sort + 1, s.id, fmt(s.startMin),
+            s.endMin != null ? fmt(s.endMin) : "", s.title, s.mapcode || "",
+            s.mapcodeNote || "", s.tel || "", s.telNote || "",
+            s.parkNavQuery || "", s.parkMapcode || "",
+            s.deadlineMin != null ? fmt(s.deadlineMin) : "",
+            s.deadlineMin != null
+              ? (s.fixed ? "集合" : s.deadlineKind === "depart" ? "期限前離開" : "期限前抵達")
+              : "",
+            s.bufferAfterMin || 0, isSkipped(s) ? "是" : "", s.funpass || "",
+            s.fixed ? "是" : "", s.travelMin == null ? "" : s.travelMin,
+            s.lat == null ? "" : s.lat, s.lng == null ? "" : s.lng,
+            geoRadiusFor(s),
+            actual.arrival != null ? fmt(actual.arrival) : "",
+            actual.departure != null ? fmt(actual.departure) : "",
+            epochJstText(v.firstSeenAt), epochJstText(v.lastInsideAt),
+            s.notes || ""]);
+        });
+        return toCsvText(rows);
+      }
+      function checklistCsvText() {
+        var rows = [["日期", "行程點", "分類", "項目", "有照片", "已完成", "待同步"]];
+        wishlistRows().forEach(function (r) {
+          rows.push([r.day, r.stop, r.category, r.text || "（只有照片）",
+            r.hasPhoto ? "是" : "", r.done ? "是" : "", ""]);
+        });
+        return toCsvText(rows);
+      }
+      function combinedCsvText() {
+        return ["【記帳】", expensesCsvText().replace(/^\ufeff/, ""), "",
+          "【我的清單】", checklistCsvText().replace(/^\ufeff/, ""), "",
+          "【行程與實際時間】", itineraryCsvText().replace(/^\ufeff/, "")]
+          .join("\r\n");
+      }
+      function actualStopCount() {
+        return STOPS.filter(function (s) {
+          var v = geoVisit(s.id);
+          return v && (v.arrivedAt || v.departedAt);
+        }).length;
+      }
+      function doExportNow(kind) {
+        var rows = exportRows();
+        var csvKinds = {
+          "combined-csv": ["沖繩行程合併_", combinedCsvText,
+            "合併 CSV 內容：記帳 " + store.expenses.length + " 筆、清單 " +
+              checklistItemCount() + " 項、行程 " + STOPS.length +
+              " 站與實際時間，同一份檔案分段呈現。"],
+          "expenses-csv": ["沖繩記帳_", expensesCsvText,
+            "記帳 CSV 內容：" + store.expenses.length + " 筆記帳。"],
+          "itinerary-csv": ["沖繩行程_", itineraryCsvText,
+            "行程 CSV 內容：" + STOPS.length + " 站行程。"],
+          "checklist-csv": ["沖繩我的清單_", checklistCsvText,
+            "清單 CSV 內容：我的清單 " + checklistItemCount() + " 項。"]
+        };
+        if (csvKinds[kind]) {
+          var spec = csvKinds[kind];
+          setPendingExport(kind, spec[0] + exportStamp() + ".csv",
+            spec[1](), "text/csv;charset=utf-8", { summary: spec[2] });
+          render();
+          return;
+        }
+        // Backup (ZIP primary, JSON secondary): full photos read out of
+        // IndexedDB. Referenced photos that cannot be read are counted
+        // and reported, never silently dropped.
+        var referenced = referencedPhotoIds();
+        var allIds = Object.keys(referenced);
+        var ids = allIds.filter(function (pid) {
+          return wishPhotoCache[pid] && wishPhotoCache[pid].fullBlob;
+        });
+        var missingIds = allIds.filter(function (pid) { return ids.indexOf(pid) < 0; });
+        var missingCount = missingIds.length;
+        ui.exportBusy = true;
+        ui.exportMsg = "正在打包備份（含 " + ids.length + " 張完整照片）…";
+        render();
+        var missNote = missingCount > 0
+          ? "有 " + missingCount + " 張照片未包含，詳見 ZIP 內說明；連線後請再匯出一次。"
+          : "";
+        var myPhotoIds = {};
+        (store.myPhotos || []).forEach(function (p) { myPhotoIds[p.photoId] = p; });
+        var packedChecklist = ids.filter(function (pid) { return !myPhotoIds[pid]; }).length;
+        var packedMine = ids.length - packedChecklist;
+        function backupSnapshot(kind) {
+          return {
+            kind: kind, failedPhotos: missingCount, stops: STOPS.length,
+            expenses: store.expenses.length, checklist: checklistItemCount(),
+            photos: myPhotoCount(null), checklistPhotos: checklistPhotoCount()
+          };
+        }
+        function basePayload(photoMap, wishRows, photoTotalBytes) {
+          return {
+            trip: "沖繩自駕 2027-04-12–2027-04-17（GitHub版記帳備份）",
+            app: "okinawa-trip-assistant-github",
+            version: 4,
+            exportedAt: new Date().toISOString(),
+            rateJpyToTwd: currentRate().rate,
+            // Full raw state for 匯入還原 (stable stop ids), plus the
+            // human-readable rows below for inspection / older tools.
+            // Internal _rev/_savedAt are this device's save
+            // bookkeeping, not backup content.
+            store: (function () {
+              var copy = JSON.parse(JSON.stringify(store));
+              delete copy._rev; delete copy._savedAt;
+              return copy;
+            })(),
+            photos: photoMap,
+            photoCount: ids.length,
+            photoBytes: photoTotalBytes,
+            photosComplete: missingCount === 0,
+            delays: store.delays,
+            expenses: rows,
+            wishlist: wishRows,
+            geoVisits: geoVisitRows(),
+            geoTrack: store.geoTrack,
+            geoPendingPrompts: store.geoPrompts
+          };
+        }
+        function failPack() {
+          ui.exportBusy = false;
+          ui.exportMsg = "備份打包失敗，照片可能讀取異常；請重新開啟程式後再試，或先截圖保存重要清單。";
+          render();
+        }
+        if (kind === "zip") {
+          // backup.json references the photo files by path (no base64
+          // duplication, so the ZIP stays close to the raw photo size);
+          // restore reads the files back out of the ZIP.
+          var enc = new TextEncoder();
+          var manifest = {}, photoFiles = [], zipPhotoBytes = 0;
+          var zipChain = Promise.resolve();
+          ids.forEach(function (pid, idx) {
+            zipChain = zipChain.then(function () {
+              var ph = wishPhotoCache[pid];
+              zipPhotoBytes += photoBytes(ph);
+              var stop = stopById(ph.stopId || referenced[pid]);
+              var mine = myPhotoIds[pid] || null;
+              var safe = ((stop && stop.title) || "checklist").replace(/[\\/:*?"<>|]/g, "_");
+              var base = ((stop && stop.day) || "unknown") + "_" +
+                String(idx + 1).padStart(3, "0") + "_" + safe;
+              var dir = mine ? "photos/" : "checklist-photos/";
+              var fileName = dir + base + "." + photoExt(ph.fullBlob);
+              var thumbName = (ph.thumbBlob && ph.thumbBlob !== ph.fullBlob)
+                ? dir + "thumbs/" + base + "." + photoExt(ph.thumbBlob) : null;
+              return blobToBytes(ph.fullBlob).then(function (bytes) {
+                photoFiles.push({ name: fileName, data: bytes });
+                manifest[pid] = { file: fileName, thumbFile: thumbName,
+                  w: ph.w || null, h: ph.h || null,
+                  stopId: ph.stopId || referenced[pid] || null,
+                  createdAt: ph.createdAt || null,
+                  kind: mine ? "mine" : "checklist",
+                  caption: mine ? (mine.caption || "") : null };
+                if (!thumbName) return null;
+                return blobToBytes(ph.thumbBlob).then(function (thumbBytes) {
+                  photoFiles.push({ name: thumbName, data: thumbBytes });
+                });
+              });
+            });
+          });
+          zipChain.then(function () {
+            var wishRows = wishlistRows(false);
+            wishRows.forEach(function (r) {
+              if (r.photoId && manifest[r.photoId]) r.photoFile = manifest[r.photoId].file;
+            });
+            var payload = basePayload(manifest, wishRows, zipPhotoBytes);
+            var files = [
+              { name: "backup.json", data: enc.encode(JSON.stringify(payload, null, 2)) },
+              { name: "expenses.csv", data: enc.encode(expensesCsvText()) },
+              { name: "itinerary.csv", data: enc.encode(itineraryCsvText()) },
+              { name: "checklist.csv", data: enc.encode(checklistCsvText()) }
+            ].concat(photoFiles);
+            if (missingCount > 0) {
+              var missingLines = missingIds.map(function (pid) {
+                var stop = stopById(referenced[pid]);
+                var label = (stop && stop.title) || "行程點";
+                return myPhotoIds[pid]
+                  ? label + "（" + (myPhotoIds[pid].caption || "無說明") + "）"
+                  : "清單照片：" + label;
+              });
+              files.push({ name: "未包含的照片.txt",
+                data: enc.encode("以下 " + missingCount + " 張照片讀不到、未包含在這份備份中，請連線後再匯出一次：\n" +
+                  missingLines.join("\n")) });
+            }
+            ui.exportBusy = false;
+            // Step 1 only: generate + show the file. markBackupDone runs
+            // in markExportHandedOff after share/download actually happens.
+            setPendingExport("zip", "沖繩行程備份_" + exportStamp() + ".zip",
+              zipStore(files), "application/zip",
+              { summary: "完整備份 ZIP 內容：行程 " + STOPS.length + " 站、記帳 " +
+                  store.expenses.length + " 筆、我的清單 " + checklistItemCount() +
+                  " 項（清單照片 " + packedChecklist + "/" + checklistPhotoCount() +
+                  " 張）、自動定位實際時間 " + actualStopCount() + " 站、我的照片 " +
+                  packedMine + "/" + myPhotoCount(null) +
+                  " 張。之後在下方「從備份還原」直接選這份 ZIP 即可還原，不必解壓。" + missNote,
+                snapshot: backupSnapshot("zip"), missingCount: 0 });
+            render();
+          }).catch(failPack);
+          return;
+        }
+        // JSON / copy: photos embedded as data URLs so the single file
+        // restores on its own.
+        var photoMap = {}, photoDataMap = {}, photoTotalBytes = 0;
+        var chain = Promise.resolve();
+        ids.forEach(function (pid) {
+          chain = chain.then(function () {
+            var ph = wishPhotoCache[pid];
+            photoTotalBytes += photoBytes(ph);
+            return blobToDataUrl(ph.fullBlob).then(function (fullUrl) {
+              photoDataMap[pid] = fullUrl;
+              var thumbP = (ph.thumbBlob && ph.thumbBlob !== ph.fullBlob)
+                ? blobToDataUrl(ph.thumbBlob) : Promise.resolve(fullUrl);
+              return thumbP.then(function (thumbUrl) {
+                photoMap[pid] = { full: fullUrl, thumb: thumbUrl,
+                  w: ph.w || null, h: ph.h || null,
+                  stopId: ph.stopId || referenced[pid] || null,
+                  createdAt: ph.createdAt || null,
+                  kind: myPhotoIds[pid] ? "mine" : "checklist",
+                  caption: myPhotoIds[pid] ? (myPhotoIds[pid].caption || "") : null };
+              });
+            });
+          });
+        });
+        chain.then(function () {
+          var payload = basePayload(photoMap, wishlistRows(true, photoDataMap), photoTotalBytes);
+          var text = JSON.stringify(payload, null, 2);
+          ui.exportBusy = false;
+          if (kind === "text" || kind === "copy") {
+            // Show the text for a tap-to-copy instead of copying here:
+            // packing is async, so a copy attempted now has lost the
+            // user gesture and iOS may silently refuse it while the
+            // old code still recorded a backup. The panel's copy
+            // button runs synchronously inside its own tap, and the
+            // backup is recorded only after the user confirms the
+            // paste was saved.
+            ui.backupText = {
+              text: text, size: new Blob([text]).size, copied: false,
+              snapshot: backupSnapshot("json"), missingCount: missingCount
+            };
+            ui.exportMsg = null;
+            render();
+            return;
+          }
+          setPendingExport("json", "沖繩行程備份_" + exportStamp() + ".json",
+            text, "application/json;charset=utf-8",
+            { summary: "完整備份 JSON 內容：行程 " + STOPS.length + " 站、記帳 " +
+                store.expenses.length + " 筆、我的清單 " + checklistItemCount() +
+                " 項（清單照片 " + packedChecklist + "/" + checklistPhotoCount() +
+                " 張）、我的照片 " + packedMine + "/" + myPhotoCount(null) +
+                " 張（內嵌在檔案裡）。照片多時檔案會很大，保險副本仍建議用 ZIP。" +
+                (missingCount
+                  ? "有 " + missingCount + " 張照片讀不到未包含，請連線後再匯出一次。" : ""),
+              snapshot: backupSnapshot("json"), missingCount: 0 });
+          render();
+        }).catch(failPack);
+      }
+
+      // ---- backup import / restore ----
+      function stopIdByDayTitle(day, title) {
+        var hit = STOPS.filter(function (s) { return s.day === day && s.title === title; })[0];
+        return hit ? hit.id : null;
+      }
+      // zipPhotoBlobs: { normalized path -> Blob } read out of a ZIP
+      // backup; null for a plain JSON backup (photos embedded as data
+      // URLs there). A backup.json taken out of its ZIP references
+      // photo files that are not present: those count as missing and
+      // the preview warns instead of silently dropping them.
+      function parseImportPayload(text, zipPhotoBlobs) {
+        var data;
+        try { data = JSON.parse(text); }
+        catch (e) { throw new Error("檔案不是有效的備份檔，請選之前匯出的備份 ZIP 或 JSON。"); }
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          throw new Error("備份格式不正確。");
+        var isMvpBackup = !data.store && Array.isArray(data.stops) &&
+          (data.app === "okinawa-trip-assistant" || Array.isArray(data.checklist) ||
+           Array.isArray(data.expenses));
+        var photos = {};
+        var missingPhotoFiles = 0;
+        var storeData = null;
+        function zipBlobFor(ref) {
+          if (!zipPhotoBlobs || typeof ref !== "string") return null;
+          return zipPhotoBlobs[normalizeZipName(ref)] || null;
+        }
+        if (data.store && typeof data.store === "object" && !Array.isArray(data.store)) {
+          // v2 full backup
+          storeData = JSON.parse(JSON.stringify(data.store));
+          if (data.photos && typeof data.photos === "object") {
+            Object.keys(data.photos).forEach(function (pid) {
+              var ph = data.photos[pid];
+              if (!ph || typeof ph !== "object") return;
+              var meta = { w: ph.w || null, h: ph.h || null,
+                stopId: ph.stopId ? legacyStopId(ph.stopId) : null,
+                createdAt: typeof ph.createdAt === "number" ? ph.createdAt : null };
+              if (typeof ph.full === "string" && ph.full.indexOf("data:image/") === 0) {
+                photos[pid] = Object.assign({ full: ph.full,
+                  thumb: (typeof ph.thumb === "string" && ph.thumb.indexOf("data:image/") === 0) ? ph.thumb : ph.full }, meta);
+              } else if (typeof ph.file === "string") {
+                var fullBlob = zipBlobFor(ph.file);
+                if (fullBlob) {
+                  photos[pid] = Object.assign({ fullBlob: fullBlob,
+                    thumbBlob: zipBlobFor(ph.thumbFile) || fullBlob }, meta);
+                } else missingPhotoFiles++;
+              }
+            });
+          }
+        } else if (isMvpBackup) {
+          // MVP-version backup: map numeric stop ids back through
+          // stableKey (fallback day+title) onto this itinerary; user
+          // data carries over, itinerary content stays this version's.
+          var idToStop = {};
+          (data.stops || []).forEach(function (ms) {
+            if (!ms || typeof ms !== "object") return;
+            var hit = (ms.stableKey && stopById(legacyStopId(ms.stableKey))) ||
+              stopById(stopIdByDayTitle(ms.day, ms.title));
+            if (hit && typeof ms.id === "number") idToStop[ms.id] = hit;
+          });
+          function mvpStop(numId) { return idToStop[numId] || null; }
+          storeData = {
+            schemaVersion: 2, delays: {}, expenses: [],
+            rate: store.rate || null, manualRate: store.manualRate || null,
+            wishlist: {}, geoEnabled: !!store.geoEnabled,
+            geoVisits: {}, geoTrack: null, geoPrompts: [],
+            geoRadius: {}, skipped: {}, myPhotos: []
+          };
+          (data.expenses || []).forEach(function (e, i) {
+            if (!e || !(Number(e.amountJpy) > 0)) return;
+            var st = mvpStop(e.stopId);
+            storeData.expenses.push({
+              id: Date.now() + i, day: e.day,
+              stopId: st && st.day === e.day ? st.id : null,
+              amountJpy: Math.round(Number(e.amountJpy)),
+              category: CATEGORIES.indexOf(e.category) >= 0 ? e.category : "其他",
+              payment: e.paymentMethod === "刷卡" ? "刷卡" : "現金",
+              taxMode: e.taxMode === "excl" ? "excl" : "incl",
+              rateJpyToTwd: Number(e.rateLocked) > 0 ? Number(e.rateLocked) : null,
+              note: typeof e.note === "string" ? e.note : ""
+            });
+          });
+          var sortedChecklist = (Array.isArray(data.checklist) ? data.checklist : [])
+            .slice().sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
+          sortedChecklist.forEach(function (c, i) {
+            if (!c) return;
+            var st = mvpStop(c.stopId);
+            if (!st) return;
+            var photoId = null;
+            if (typeof c.photoDataUrl === "string" &&
+                c.photoDataUrl.indexOf("data:image/") === 0) {
+              photoId = "wp-import-" + i + "-" + Date.now().toString(36);
+              photos[photoId] = { full: c.photoDataUrl, thumb: c.photoDataUrl,
+                w: c.photoWidth || null, h: c.photoHeight || null, stopId: st.id };
+            } else if (c.photoFile && zipBlobFor(c.photoFile)) {
+              photoId = "wp-import-" + i + "-" + Date.now().toString(36);
+              var zb = zipBlobFor(c.photoFile);
+              photos[photoId] = { fullBlob: zb, thumbBlob: zb,
+                w: c.photoWidth || null, h: c.photoHeight || null, stopId: st.id };
+            } else if (c.photoFile || c.photoDataUrl) {
+              missingPhotoFiles++;
+            }
+            if (!Array.isArray(storeData.wishlist[st.id])) storeData.wishlist[st.id] = [];
+            storeData.wishlist[st.id].push({
+              id: Date.now() + 1000 + i,
+              cat: ["do", "eat", "buy", "special"].indexOf(c.category) >= 0
+                ? c.category : "special",
+              text: typeof c.text === "string" ? c.text : "",
+              done: !!c.done, photoId: photoId
+            });
+          });
+          (Array.isArray(data.delays) ? data.delays : []).forEach(function (d) {
+            if (!d || !d.day || !Number(d.offsetMin)) return;
+            var anchor = dayStops(d.day).filter(function (s) {
+              return s.sort === Number(d.fromSort);
+            })[0];
+            storeData.delays[d.day] = {
+              fromSort: Number(d.fromSort) || 0,
+              offsetMin: Math.round(Number(d.offsetMin)),
+              anchorId: anchor ? anchor.id : null
+            };
+          });
+          (data.stops || []).forEach(function (ms) {
+            var st = mvpStop(ms && ms.id);
+            if (!st) return;
+            if (ms.skipped) storeData.skipped[st.id] = true;
+            var radius = Number(ms.geofenceRadiusM);
+            if (radius >= 50 && radius <= 1000 && radius !== (st.radius || 150))
+              storeData.geoRadius[st.id] = Math.round(radius);
+            function minToMs(min) {
+              return typeof min === "number"
+                ? Date.parse(st.day + "T00:00:00+09:00") + min * 60000 : null;
+            }
+            var arrivedAt = minToMs(ms.actualArrivalMin);
+            var departedAt = minToMs(ms.actualDepartureMin);
+            if (arrivedAt || departedAt || ms.geoFirstSeenAt || ms.geoLastInsideAt) {
+              storeData.geoVisits[st.id] = {
+                arrivedAt: arrivedAt, departedAt: departedAt, source: "import",
+                arrivedSource: arrivedAt ? "import" : null,
+                departedSource: departedAt ? "import" : null,
+                firstSeenAt: Number(ms.geoFirstSeenAt) > 0
+                  ? Number(ms.geoFirstSeenAt) : arrivedAt,
+                lastInsideAt: Number(ms.geoLastInsideAt) > 0
+                  ? Number(ms.geoLastInsideAt) : null
+              };
+            }
+          });
+          var manifest = Array.isArray(data.photos) ? data.photos : null;
+          if (manifest) {
+            var manifestMissing = 0;
+            manifest.forEach(function (p, i) {
+              if (!p) return;
+              var st = mvpStop(p.stopId);
+              if (!st) { manifestMissing++; return; }
+              var photoId = "wp-import-mine-" + i + "-" + Date.now().toString(36);
+              if (typeof p.dataUrl === "string" &&
+                  p.dataUrl.indexOf("data:image/") === 0) {
+                photos[photoId] = { full: p.dataUrl, thumb: p.dataUrl,
+                  w: p.width || null, h: p.height || null, stopId: st.id };
+              } else if (p.file && zipBlobFor(p.file)) {
+                var mb = zipBlobFor(p.file);
+                photos[photoId] = { fullBlob: mb, thumbBlob: mb,
+                  w: p.width || null, h: p.height || null, stopId: st.id };
+              } else { manifestMissing++; return; }
+              storeData.myPhotos.push({
+                id: "mp-import-" + i + "-" + Date.now().toString(36),
+                stopId: st.id,
+                caption: typeof p.caption === "string" ? p.caption.slice(0, 100) : "",
+                createdAt: Date.now(), photoId: photoId
+              });
+            });
+            if (manifestMissing > 0) missingPhotoFiles += manifestMissing;
+            // Incomplete manifest merges with current 我的照片 instead
+            // of replacing, so a restore never deletes uncarried photos.
+            storeData._photosMode =
+              (data.photosComplete === false || manifestMissing > 0)
+                ? "merge" : "replace";
+          } else {
+            storeData._photosMode = "keep";
+          }
+          storeData._sourceApp = "mvp";
+        } else if (Array.isArray(data.expenses) || Array.isArray(data.wishlist) || data.delays) {
+          // v1 human-readable backup: rebuild raw state from rows.
+          storeData = {
+            schemaVersion: 2, delays: data.delays || {}, expenses: [],
+            rate: data.rateJpyToTwd ? { rate: data.rateJpyToTwd, date: (data.exportedAt || "").slice(0, 10), source: "backup" } : null,
+            manualRate: null, wishlist: {}, geoEnabled: false,
+            geoVisits: {}, geoTrack: data.geoTrack || null,
+            geoPrompts: data.geoPendingPrompts || [], geoRadius: {}, skipped: {}
+          };
+          (data.expenses || []).forEach(function (r, i) {
+            if (!r || !(Number(r.amountJpy) > 0)) return;
+            storeData.expenses.push({
+              id: Date.now() + i,
+              day: r.day,
+              stopId: r.stopId ? legacyStopId(r.stopId) : stopIdByDayTitle(r.day, r.stop),
+              amountJpy: Math.round(Number(r.amountJpy)),
+              category: CATEGORIES.indexOf(r.category) >= 0 ? r.category : "其他",
+              payment: (r.payment || r.paymentMethod) === "刷卡" ? "刷卡" : "現金",
+              taxMode: r.taxMode === "excl" ? "excl" : "incl",
+              rateJpyToTwd: r.rateJpyToTwd || r.rateLocked || data.rateJpyToTwd || null,
+              note: r.note || ""
+            });
+          });
+          var catByLabel = {};
+          WISH_CATS.forEach(function (c) { catByLabel[c.label] = c.key; });
+          (data.wishlist || []).forEach(function (r, i) {
+            if (!r) return;
+            var sid = r.stopId ? legacyStopId(r.stopId) : stopIdByDayTitle(r.day, r.stop);
+            if (!sid) return;
+            var photoId = null;
+            if (r.photoDataUrl && typeof r.photoDataUrl === "string" &&
+                r.photoDataUrl.indexOf("data:image/") === 0) {
+              photoId = r.photoId || ("wp-import-" + i + "-" + Date.now().toString(36));
+              photos[photoId] = { full: r.photoDataUrl, thumb: r.photoDataUrl, w: null, h: null };
+            } else if (r.photoFile && zipBlobFor(r.photoFile)) {
+              photoId = r.photoId || ("wp-import-" + i + "-" + Date.now().toString(36));
+              var zipFull = zipBlobFor(r.photoFile);
+              photos[photoId] = { fullBlob: zipFull, thumbBlob: zipFull, w: null, h: null };
+            } else if (r.photoId) {
+              photoId = r.photoId; // photo bytes missing; item kept, marked missing in UI
+              if (r.photoFile) missingPhotoFiles++;
+            }
+            if (!Array.isArray(storeData.wishlist[sid])) storeData.wishlist[sid] = [];
+            storeData.wishlist[sid].push({
+              id: r.itemId || (Date.now() + 1000 + i),
+              cat: r.cat || catByLabel[r.category] || "special",
+              text: r.text || "", done: !!r.done, photoId: photoId
+            });
+          });
+          (data.geoVisits || []).forEach(function (r) {
+            if (!r) return;
+            var sid = r.stopId ? legacyStopId(r.stopId) : stopIdByDayTitle(r.day, r.stop);
+            if (!sid) return;
+            function toMs(hhmm, raw) {
+              if (raw) return raw;
+              if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+              return Date.parse(r.day + "T" + hhmm + ":00+09:00");
+            }
+            var arrivedAt = toMs(r.arrived, r.arrivedAtMs);
+            var departedAt = toMs(r.departed, r.departedAtMs);
+            if (!arrivedAt && !departedAt) return;
+            storeData.geoVisits[sid] = {
+              arrivedAt: arrivedAt, departedAt: departedAt, source: "import",
+              arrivedSource: arrivedAt ? "import" : null,
+              departedSource: departedAt ? "import" : null,
+              firstSeenAt: toMs(r.firstSeen, r.firstSeenAtMs) || arrivedAt,
+              lastInsideAt: toMs(r.lastInside, r.lastInsideAtMs) || null
+            };
+          });
+        } else {
+          throw new Error("找不到備份資料，請確認選的是本程式匯出的備份 ZIP 或 JSON。");
+        }
+        var photosMode = storeData._photosMode || "replace";
+        var sourceApp = storeData._sourceApp ||
+            (data.app === "okinawa-trip-assistant-github" ? "github"
+             : data.app === "okinawa-trip-assistant-share" ? "share" : "github");
+        delete storeData._photosMode;
+        delete storeData._sourceApp;
+        migrateStoreData(storeData);
+        sanitizeStoreData(storeData);
+        delete storeData._migrated;
+        var wishCount = 0;
+        var referencedMissing = {};
+        Object.keys(storeData.wishlist || {}).forEach(function (k) {
+          (storeData.wishlist[k] || []).forEach(function (w) {
+            wishCount++;
+            if (w && w.photoId && !photos[w.photoId]) referencedMissing[w.photoId] = true;
+          });
+        });
+        missingPhotoFiles = Math.max(missingPhotoFiles,
+          Object.keys(referencedMissing).length);
+        return {
+          storeData: storeData,
+          photos: photos,
+          photosMode: photosMode,
+          sourceApp: sourceApp,
+          summary: {
+            expenses: (storeData.expenses || []).length,
+            wishlist: wishCount,
+            photos: Object.keys(photos).length,
+            checklistPhotos: Object.keys(photos).filter(function (pid) {
+              return !(storeData.myPhotos || []).some(function (p) {
+                return p.photoId === pid;
+              });
+            }).length,
+            myPhotos: (storeData.myPhotos || []).length,
+            missingPhotos: missingPhotoFiles,
+            visits: Object.keys(storeData.geoVisits || {}).length,
+            exportedAt: data.exportedAt || ""
+          }
+        };
+      }
+      // Read a chosen backup file: ZIP (backup.json + photo files, no
+      // manual unzip) or plain JSON. Resolves to the parsed import
+      // plus sourceKind/fileName/warnings for the preview; nothing is
+      // applied until the user confirms the preview counts.
+      function parseImportFile(file) {
+        return blobToBytes(file).then(function (bytes) {
+          var isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+            ((bytes[2] === 0x03 && bytes[3] === 0x04) ||
+             (bytes[2] === 0x05 && bytes[3] === 0x06) ||
+             (bytes[2] === 0x07 && bytes[3] === 0x08));
+          if (!isZip) {
+            var parsedJson = parseImportPayload(new TextDecoder("utf-8").decode(bytes), null);
+            parsedJson.sourceKind = "json";
+            parsedJson.fileName = file.name || "";
+            parsedJson.warnings = [];
+            if (parsedJson.summary.missingPhotos > 0)
+              parsedJson.warnings.push("這份 JSON 有 " + parsedJson.summary.missingPhotos +
+                " 張清單照片只有記錄、沒有照片檔案本身（可能是從 ZIP 取出的 backup.json）；要還原照片請直接選那份 ZIP。");
+            return parsedJson;
+          }
+          var entries = listZipEntries(bytes);
+          var byName = {};
+          entries.forEach(function (e) { byName[e.name] = e; });
+          var jsonEntry = null;
+          entries.forEach(function (e) {
+            if (e.name === "backup.json" || /\/backup\.json$/.test(e.name)) {
+              if (!jsonEntry || e.name.length < jsonEntry.name.length) jsonEntry = e;
+            }
+          });
+          if (!jsonEntry) {
+            var jsonEntries = entries.filter(function (e) { return /\.json$/i.test(e.name); });
+            if (jsonEntries.length === 1) jsonEntry = jsonEntries[0];
+          }
+          if (!jsonEntry)
+            throw new Error("ZIP 裡找不到 backup.json，這不像本程式匯出的完整備份 ZIP。");
+          var prefix = jsonEntry.name.slice(0, jsonEntry.name.length -
+            jsonEntry.name.split("/").pop().length);
+          return extractZipEntry(bytes, jsonEntry).then(function (jsonBytes) {
+            var text = new TextDecoder("utf-8").decode(jsonBytes);
+            // First pass only to learn which photo files are referenced;
+            // the real parse runs again with the extracted Blobs.
+            var probe;
+            try { probe = JSON.parse(text); }
+            catch (e) { throw new Error("ZIP 裡的 backup.json 損壞，無法還原；請改選另一份備份。"); }
+            var refs = {};
+            if (probe && probe.photos && typeof probe.photos === "object") {
+              Object.keys(probe.photos).forEach(function (pid) {
+                var ph = probe.photos[pid];
+                if (ph && typeof ph.file === "string") refs[normalizeZipName(ph.file)] = true;
+                if (ph && typeof ph.thumbFile === "string") refs[normalizeZipName(ph.thumbFile)] = true;
+              });
+            }
+            (Array.isArray(probe && probe.wishlist) ? probe.wishlist : []).forEach(function (r) {
+              if (r && typeof r.photoFile === "string") refs[normalizeZipName(r.photoFile)] = true;
+            });
+            (Array.isArray(probe && probe.checklist) ? probe.checklist : []).forEach(function (r) {
+              if (r && typeof r.photoFile === "string") refs[normalizeZipName(r.photoFile)] = true;
+            });
+            (Array.isArray(probe && probe.photos) ? probe.photos : []).forEach(function (r) {
+              if (r && typeof r.file === "string") refs[normalizeZipName(r.file)] = true;
+            });
+            var warnings = [];
+            var blobs = {};
+            var chain = Promise.resolve();
+            Object.keys(refs).forEach(function (ref) {
+              chain = chain.then(function () {
+                var entry = byName[prefix + ref] || byName[ref];
+                if (!entry) return null; // counted as missing in the parse
+                return extractZipEntry(bytes, entry).then(function (data) {
+                  blobs[ref] = new Blob([data], { type: mimeForName(ref) });
+                }).catch(function () {
+                  warnings.push("ZIP 裡有一張清單照片檔案損壞（" + ref + "），該張無法還原，其餘照常。");
+                });
+              });
+            });
+            return chain.then(function () {
+              var parsed = parseImportPayload(text, blobs);
+              parsed.sourceKind = "zip";
+              parsed.fileName = file.name || "";
+              if (probe && probe.photosComplete === false)
+                warnings.unshift(parsed.sourceApp === "mvp"
+                  ? "這份 ZIP 匯出時有照片沒包進去，「我的照片」會與目前照片合併保留、不刪除目前照片。"
+                  : "這份 ZIP 匯出時有照片沒包進去（詳見 ZIP 內的「未包含的照片.txt」），還原後那些項目會顯示照片遺失。");
+              parsed.warnings = warnings;
+              return parsed;
+            });
+          });
+        });
+      }
+      function wishPhotoClearAll() {
+        Object.keys(wishPhotoCache).forEach(function (pid) {
+          safeRevoke(wishPhotoCache[pid].full);
+          safeRevoke(wishPhotoCache[pid].thumb);
+        });
+        wishPhotoCache = {};
+        try { window.localStorage.removeItem(PHOTO_BACKUP_KEY); } catch (e) {}
+        photoMigration.pending = 0;
+        return wishPhotoIdb("readwrite", function (os) { return os.clear(); })
+          .then(function () { refreshStorageEstimate(false); })
+          .catch(function () {});
+      }
+      function applyImport(parsed) {
+        var next = parsed.storeData;
+        // 我的照片 modes: replace (complete backup), merge (incomplete
+        // backup — never delete current photos), keep (backup has no
+        // 我的照片, e.g. an old JSON).
+        var currentMyPhotos = (store.myPhotos || []).slice();
+        var prevRev = (typeof store._rev === "number") ? store._rev : 0;
+        if (parsed.photosMode === "keep") {
+          next.myPhotos = currentMyPhotos;
+        } else if (parsed.photosMode === "merge") {
+          var seenMp = {};
+          next.myPhotos = currentMyPhotos.concat(next.myPhotos || []).filter(function (p) {
+            if (!p) return false;
+            var k = p.photoId || p.id;
+            if (k && seenMp[k]) return false;
+            if (k) seenMp[k] = true;
+            return true;
+          });
+        }
+        // Fill defaults so a partial backup cannot break rendering.
+        var fresh = {
+          schemaVersion: 2, delays: {}, expenses: [], rate: null, manualRate: null,
+          wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
+          geoPrompts: [], geoRadius: {}, skipped: {}, myPhotos: []
+        };
+        store = Object.assign(fresh, next);
+        if (!Array.isArray(store.expenses)) store.expenses = [];
+        if (!store.wishlist || typeof store.wishlist !== "object") store.wishlist = {};
+        if (!store.geoVisits || typeof store.geoVisits !== "object") store.geoVisits = {};
+        if (!store.geoRadius || typeof store.geoRadius !== "object") store.geoRadius = {};
+        if (!store.skipped || typeof store.skipped !== "object") store.skipped = {};
+        if (!store.delays || typeof store.delays !== "object") store.delays = {};
+        if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
+        if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
+        store.geoEnabled = !!store.geoEnabled;
+        // Carry the revision forward so the imported state is newer
+        // than any stale tab's copy.
+        store._rev = Math.max(store._rev || 0, prevRev) + 1;
+        save();
+        ui.wishInputs = {};
+        ui.wishDraftPhotos = {};
+        ui.expAmount = "";
+        ui.expNote = "";
+        saveDrafts();
+        ui.openListId = null;
+        ui.openDelaySort = null;
+        ui.editingExpenseId = null;
+        ui.pendingImport = null;
+        var ids = Object.keys(parsed.photos);
+        var importPhotoFailed = 0;
+        // Delete only blobs the restored state no longer references, so
+        // kept/merged 我的照片 survive the restore.
+        var keepIds = referencedPhotoIds();
+        var doomed = Object.keys(wishPhotoCache).filter(function (pid) {
+          return !keepIds[pid] && ids.indexOf(pid) < 0;
+        });
+        doomed.forEach(function (pid) { wishPhotoDelete(pid); });
+        return Promise.resolve().then(function () {
+          var chain = Promise.resolve();
+          ids.forEach(function (pid) {
+            chain = chain.then(function () {
+              // Restored photos go into IndexedDB as Blobs (never LS).
+              return wishPhotoPut(pid, parsed.photos[pid],
+                parsed.photos[pid].stopId || null).catch(function () {
+                importPhotoFailed++;
+                var entry = normalizePhoto(parsed.photos[pid]);
+                if (entry) setWishPhotoCache(pid, entry);
+              });
+            });
+          });
+          return chain;
+        }).then(function () {
+          wishPhotosLoaded = true;
+          wishPhotoLoadOk = true;
+          wishPhotoLoadState = "loaded";
+          var exportedMs = parsed.summary.exportedAt
+            ? Date.parse(parsed.summary.exportedAt) : NaN;
+          if (isFinite(exportedMs)) {
+            storageMeta.lastBackup = {
+              at: exportedMs,
+              kind: parsed.sourceKind === "json" ? "json" : "zip",
+              stops: STOPS.length,
+              expenses: parsed.summary.expenses,
+              checklist: parsed.summary.wishlist,
+              photos: parsed.summary.myPhotos || 0,
+              checklistPhotos: parsed.summary.checklistPhotos || 0,
+              failedPhotos: parsed.summary.missingPhotos || 0
+            };
+            saveStorageMeta();
+          }
+          refreshStorageEstimate(false);
+          ui.importMsg = "還原完成：行程 " + STOPS.length + " 站（實際抵達／離開 " +
+            parsed.summary.visits + " 站）、記帳 " + parsed.summary.expenses +
+            " 筆、我的清單 " + parsed.summary.wishlist + " 項（清單照片 " +
+            (parsed.summary.checklistPhotos || 0) + " 張）、我的照片共 " +
+            myPhotoCount(null) + " 張" +
+            (parsed.photosMode === "keep"
+              ? "（這份備份不含「我的照片」，目前照片保留）。"
+              : parsed.photosMode === "merge"
+                ? "（備份不完整，與目前照片合併保留）。"
+                : "（本次從備份還原 " + (parsed.summary.myPhotos || 0) + " 張）。") +
+            (parsed.summary.missingPhotos
+              ? "⚠ 備份裡有 " + parsed.summary.missingPhotos + " 張清單照片沒有檔案，對應項目會顯示照片遺失，可按「換照片」重選。"
+              : "") +
+            (importPhotoFailed
+              ? "⚠ 其中 " + importPhotoFailed + " 張照片存不進大容量區（空間可能不足），目前只在畫面上，關閉後可能消失，請先到「備份」看儲存容量。"
+              : "");
+          ui.exportMsg = null;
+          clearPendingExport();
+          if (store.geoEnabled) { geoStartWatch(); geoSampleNow("open"); } else { geoStopWatch(); }
+          render();
+        });
+      }
+
+      // ---- one-tap reset (test cleanup) ----
+      // Trip reset clears only movement/test records (actual arrival/
+      // departure, delays, skipped stops, geo tracking, simulation) and
+      // keeps checklist, checklist photos, expenses and rates. A session-
+      // only snapshot lets an accidental tap be undone until page reload.
+      // Full reset wipes everything on this device, photos included.
+      var resetUndoSnapshot = null;
+      function resetCounts() {
+        var wish = 0, photos = 0;
+        Object.keys(store.wishlist || {}).forEach(function (k) {
+          (store.wishlist[k] || []).forEach(function (w) {
+            wish++;
+            if (w && w.photoId) photos++;
+          });
+        });
+        return {
+          myPhotos: myPhotoCount(null),
+          visits: Object.keys(store.geoVisits || {}).length,
+          delayDays: Object.keys(store.delays || {}).filter(function (d) {
+            return store.delays[d] && store.delays[d].offsetMin;
+          }).length,
+          skipped: Object.keys(store.skipped || {}).length,
+          expenses: (store.expenses || []).length,
+          wishlist: wish,
+          photos: photos
+        };
+      }
+      function hasTripRecords() {
+        var c = resetCounts();
+        return !!(c.visits || c.delayDays || c.skipped || store.geoTrack ||
+          (store.geoPrompts || []).length || ui.simEnabled ||
+          Object.keys(ui.simVisits).length || Object.keys(ui.simDelays).length ||
+          Object.keys(ui.simSkipped).length);
+      }
+      function clearSimAndGeoUi() {
+        ui.simEnabled = false;
+        ui.simStartedAtReal = null;
+        ui.simVisits = {};
+        ui.pendingEarlyVisit = null;
+        ui.simDelays = {};
+        ui.simSkipped = {};
+        ui.geoNotice = null;
+        ui.geoError = null;
+        ui.geoLastFix = null;
+        ui.geoExpectedId = null;
+        ui.geoExpectedDist = null;
+        ui.geoIgnoredAcc = null;
+        ui.geoPromptKey = null;
+        ui.openDelaySort = null;
+        ui.openVisitEditId = null;
+        ui.visitError = null;
+      }
+      function renderKeepScroll() {
+        var y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+      }
+      function resetTripRecords() {
+        var c = resetCounts();
+        var hadSim = ui.simEnabled || Object.keys(ui.simVisits).length > 0 ||
+          Object.keys(ui.simDelays).length > 0 || Object.keys(ui.simSkipped).length > 0;
+        ui.resetConfirmTrip = false;
+        if (!hasTripRecords()) {
+          resetUndoSnapshot = null;
+          ui.resetConfirmFull = false;
+          ui.resetNotice = "目前沒有實際記錄，行程已經是原狀；清單、照片與記帳都保留。";
+          renderKeepScroll();
+          return;
+        }
+        resetUndoSnapshot = JSON.parse(JSON.stringify({
+          geoVisits: store.geoVisits, delays: store.delays, skipped: store.skipped,
+          geoTrack: store.geoTrack, geoPrompts: store.geoPrompts,
+          sim: {
+            enabled: ui.simEnabled,
+            atMs: ui.simEnabled ? nowMs() : ui.simAtMs,
+            input: ui.simInput,
+            visits: ui.simVisits, delays: ui.simDelays, skipped: ui.simSkipped
+          }
+        }));
+        store.geoVisits = {};
+        store.delays = {};
+        store.skipped = {};
+        store.geoTrack = null;
+        store.geoPrompts = [];
+        clearSimAndGeoUi();
+        ui.simNotice = null;
+        ui.resetConfirmFull = false;
+        save();
+        ui.resetNotice = "已恢復行程時間原狀：清除 " + c.visits + " 站實際抵達／離開、" +
+          c.delayDays + " 天延誤、" + c.skipped + " 站略過標記，並結束模擬。清單、記帳與照片都保留。";
+        renderKeepScroll();
+      }
+      function undoResetTripRecords() {
+        if (!resetUndoSnapshot) return;
+        store.geoVisits = resetUndoSnapshot.geoVisits || {};
+        store.delays = resetUndoSnapshot.delays || {};
+        store.skipped = resetUndoSnapshot.skipped || {};
+        store.geoTrack = resetUndoSnapshot.geoTrack || null;
+        store.geoPrompts = resetUndoSnapshot.geoPrompts || [];
+        var sim = resetUndoSnapshot.sim || {};
+        ui.simEnabled = !!sim.enabled;
+        ui.simAtMs = sim.atMs || ui.simAtMs;
+        ui.simInput = sim.input || ui.simInput;
+        ui.simVisits = sim.visits || {};
+        ui.simDelays = sim.delays || {};
+        ui.simSkipped = sim.skipped || {};
+        ui.simStartedAtReal = ui.simEnabled ? Date.now() : null;
+        if (ui.simEnabled) ui.helpOpen["sim-section"] = true;
+        resetUndoSnapshot = null;
+        save();
+        if (store.geoEnabled) geoStartWatch();
+        ui.resetNotice = "已復原重置前的記錄：" + Object.keys(store.geoVisits).length +
+          " 站實際時間／略過標記、" +
+          Object.keys(store.delays).filter(function (d) {
+            return store.delays[d] && store.delays[d].offsetMin;
+          }).length + " 天延誤。";
+        renderKeepScroll();
+      }
+      function resetEverything() {
+        var c = resetCounts();
+        var checklistPhotoIds = [];
+        Object.keys(store.wishlist || {}).forEach(function (k) {
+          (store.wishlist[k] || []).forEach(function (w) {
+            if (w && w.photoId) checklistPhotoIds.push(w.photoId);
+          });
+        });
+        store = {
+          schemaVersion: 2, _rev: (store._rev || 0) + 1, _savedAt: Date.now(),
+          delays: {}, expenses: [],
+          rate: store.rate || null, manualRate: store.manualRate || null,
+          wishlist: {}, geoEnabled: !!store.geoEnabled, geoVisits: {},
+          geoTrack: null, geoPrompts: [],
+          geoRadius: store.geoRadius || {}, skipped: {},
+          myPhotos: store.myPhotos || []
+        };
+        clearSimAndGeoUi();
+        resetUndoSnapshot = null;
+        sensitiveApprovedTexts = {};
+        ui.openListId = null;
+        ui.editingWish = null;
+        ui.wishInputs = {};
+        ui.wishDraftPhotos = {};
+        try { window.localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+        ui.wishNotice = null;
+        ui.wishError = null;
+        ui.editingExpenseId = null;
+        ui.expAmount = "";
+        ui.expNote = "";
+        ui.expCategory = "餐飲";
+        ui.expPayment = "現金";
+        ui.expStopId = "";
+        ui.taxFreeOpen = false;
+        ui.taxFreeMode = "incl";
+        clearTaxConversion();
+        ui.manualInput = "";
+        ui.moneyError = null;
+        ui.rateError = null;
+        ui.exportMsg = null;
+        clearPendingExport();
+        ui.importMsg = null;
+        ui.pendingImport = null;
+        ui.simNotice = null;
+        ui.resetConfirmFull = false;
+        ui.resetConfirmTrip = false;
+        ui.resetStep = 1;
+        save();
+        checklistPhotoIds.forEach(function (pid) { wishPhotoDelete(pid); });
+        ui.resetNotice = "已全部重置：清除 " + c.visits + " 站實際抵達／離開、" +
+          c.delayDays + " 天延誤、" + c.skipped + " 站略過標記、清單 " +
+          c.wishlist + " 項、記帳 " + c.expenses + " 筆，並結束模擬。每站「我的照片」保留。";
+        renderKeepScroll();
+      }
+
+      // ---- rendering ----
+
+      function photoFigure(key, small) {
+        var p = PHOTOS[key];
+        if (!p) return "";
+        var expanded = !!ui.expandedPhotos[key + (small ? "-s" : "")];
+        return '<figure class="photo' + (expanded ? " expanded" : "") + '">' +
+          '<button type="button" data-photo="' + esc(key) + '" data-small="' + (small ? "1" : "") + '"' +
+          ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
+          '<img src="assets/photos/' + esc(key) + '.jpg" alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="this.closest('figure').classList.add('photo-missing')">' +
+          "</button>" +
+          "<figcaption>" + esc(p.caption) + " · 照片來源：" +
+          '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +
+          "</figcaption></figure>";
+      }
+
+      function stopPhotos(stop) {
+        var html = "";
+        if (stop.photo) html += photoFigure(stop.photo, false);
+        if (stop.extras && stop.extras.length) {
+          html += '<div class="extras">' + stop.extras.map(function (k) { return photoFigure(k, true); }).join("") + "</div>";
+        }
+        return html;
+      }
+
+      function render() {
+        clearSchedCache();
+        var day = ui.day;
+        var stops = dayStops(day);
+        var delay = delayOf(day);
+        var dayExpenses = store.expenses.filter(function (e) { return e.day === day; });
+        var dayTotal = dayExpenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+        var grandTotal = store.expenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+
+        // Hero and the 現在 tab share one nowNext() judgement, so the
+        // header can never say "still at the previous stop" while the
+        // card below says "移動／空檔中".
+        var effToday = effectiveTodayStr();
+        var isTripToday = DAYS.some(function (d) { return d.day === effToday; });
+        var nn = nowNext();
+        var currentStop = isTripToday ? nn.current : null;
+        var nextStop = isTripToday ? nn.next : (stops.filter(function (s) { return !isSkipped(s); })[0] || stops[0] || null);
+        var inGap = isTripToday && !currentStop && !!nextStop;
+
+        // Hero scope: on 現在 it follows the (simulated) clock, not the
+        // date selector left over from 行程／地圖／記帳.
+        var heroDay = ui.tab === "now"
+          ? (isTripToday ? effToday : "2027-04-12") : day;
+        var heroDelay = delayOf(heroDay);
+        var heroExpenses = store.expenses.filter(function (e) { return e.day === heroDay; });
+        var heroTotal = heroExpenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+        var html = "";
+        // Hero (with v2.0 version badge + 🔄 更新版本 hard reload button)
+        html += '<header class="hero">';
+        html += '<div class="hero-top">' +
+          '<p class="sub">沖繩自駕 2027/4/12–4/17 · ' + esc((DAYS.filter(function (d) { return d.day === heroDay; })[0] || {}).short || "") + "</p>" +
+          '<span class="hero-util">' +
+          '<span class="ver-pill" aria-label="程式版本">' + esc(APP_VERSION) + '</span>' +
+          '<button type="button" class="btn-reload" id="force-hard-reload" aria-label="穿透快取更新至最新版本">🔄 更新版本</button>' +
+          '</span></div>';
+        if (currentStop) {
+          var csc = schedOf(currentStop);
+          html += '<p class="now-label">' + (ui.simEnabled ? "模擬現在" : "現在") + "</p>" + heroTitle(currentStop.title);
+          html += '<p class="hero-time mono">' + fmt(csc.start);
+          if (currentStop.endMin != null) {
+            html += " – " + fmt(csc.end);
+            var remainMin = Math.round((stopInstant(currentStop, true) - nn.now) / 60000);
+            if (remainMin > 0) html += "（剩 " + remainMin + " 分）";
+          }
+          html += "</p>";
+        } else if (inGap) {
+          html += '<p class="now-label">' + (ui.simEnabled ? "模擬現在" : "現在") + "</p>" + heroTitle("移動／空檔中");
+          html += '<p class="hero-time">下一站 ' + esc(nextStop.title) + ' <span class="mono">' +
+            stopTimeRange(nextStop) + "</span></p>";
+        } else {
+          html += '<p class="now-label">' + (isTripToday ? "下一個行程" : "本日第一站（預覽）") + "</p>";
+          html += heroTitle(nextStop ? nextStop.title : (isTripToday ? "行程結束" : "本日無行程"));
+          if (nextStop) html += '<p class="hero-time mono">' + stopTimeRange(nextStop) + "</p>";
+        }
+        if (currentStop && nextStop) {
+          html += '<p class="next-line">下一站：' + esc(nextStop.title) + " " + fmt(schedOf(nextStop).start) +
+            stopTimeTag(nextStop) + "</p>";
+        }
+        html += '<div class="chips">';
+        if (ui.simEnabled)
+          html += '<span class="chip test">模擬模式 ' + esc(effToday.slice(5).replace("-", "/")) + " " +
+            jstTime(new Date(nowMs())) + "</span>";
+        if (nowMs() < TRIP_START)
+          html += '<span class="chip">距離出發還有 ' + fmtCountdown(TRIP_START - nowMs()) + "</span>";
+        html += '<span class="chip">本日已花 ' + jpy(heroTotal) + esc(expensesTwdText(heroExpenses)) + "</span>";
+        html += '<span class="chip">全程 ' + jpy(grandTotal) + esc(expensesTwdText(store.expenses)) + "</span>";
+        if (heroDelay.offsetMin !== 0)
+          html += '<span class="chip delay">已延誤調整 ' + (heroDelay.offsetMin > 0 ? "+" : "") + heroDelay.offsetMin + " 分</span>";
+        if (store.geoEnabled)
+          html += '<span class="chip">自動定位記錄中</span>';
+        html += "</div></header>";
+
+        // Tabs first, same 8-tab architecture/order as the MVP version,
+        // so the tab bar stays put when switching. The date selector is
+        // a sub-filter of 行程／地圖／記帳 only and appears under the tabs
+        // on those tabs, nowhere else （現在 follows the real clock,
+        // 結算／影音／備份／資訊 cover the whole trip). ui.day is left
+        // untouched, so the chosen date is preserved on return.
+        html += '<div class="tabs" role="tablist" aria-label="功能">';
+        [["now", "現在"], ["plan", "行程"], ["map", "地圖"], ["money", "記帳"],
+         ["settle", "結算"], ["video", "影音"], ["backup", "備份"], ["info", "資訊"]].forEach(function (t) {
+          html += '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (ui.tab === t[0]) + '">' + t[1] + "</button>";
+        });
+        html += "</div>";
+        if (ui.tab === "plan" || ui.tab === "map" || ui.tab === "money") {
+          html += '<nav class="days" aria-label="選擇日期">';
+          DAYS.forEach(function (d) {
+            html += '<button type="button" data-day="' + d.day + '" aria-pressed="' + (day === d.day) + '">' + esc(d.label) + "</button>";
+          });
+          html += "</nav>";
+        }
+
+        if (ui.simEnabled) {
+          html += '<p class="sim-banner" role="status">模擬演練模式：假想日本時間 ' +
+            esc(effToday) + " " + jstTime(new Date(nowMs())) +
+            '。模擬操作不會動到真實資料。' +
+            ' <button type="button" class="btn" data-sim-exit="1">結束模擬</button></p>';
+        }
+        if (ui.tab !== "backup" && !ui.backupReminderDismissed) {
+          var backupReminderMsg = backupReminderText();
+          if (backupReminderMsg) {
+            html += '<p class="backup-banner" role="status">' +
+              esc(backupReminderMsg) +
+              '<span class="btnrow"><button type="button" class="btn primary" data-goto-tab="backup">去備份</button>' +
+              '<button type="button" class="btn" data-backup-reminder-dismiss="1">稍後再說</button></span></p>';
+          }
+        }
+        html += renderGeoPrompts();
+        html += renderEarlyVisitConfirm();
+        html += "<main>";
+        if (ui.tab === "now") html += renderNow();
+        else if (ui.tab === "plan") html += renderPlan(stops, delay);
+        else if (ui.tab === "map") html += renderMap(stops);
+        else if (ui.tab === "money") html += renderMoney(stops, dayExpenses, dayTotal, grandTotal);
+        else if (ui.tab === "settle") html += renderSettle(grandTotal);
+        else if (ui.tab === "video") html += renderVideo();
+        else if (ui.tab === "backup") html += renderBackup();
+        else html += renderInfo();
+        html += "<footer>" + saveStatusHtml() +
+          helpDetails("footer-storage", "資料儲存與照片來源說明",
+            '<p>GitHub版：記帳、延誤調整、我的清單、每站「我的照片」與實際抵達／離開記錄僅存在這支手機（文字在小容量區、照片在大容量區 IndexedDB），不會同步到其他裝置，也不會上傳定位；容量、上次備份時間與完整備份 ZIP（含完整照片）都在「備份」分頁，可用「從備份還原」救回，備份檔與 MVP 版互通。</p>' +
+            '<p>每站照片為網路公開照片，點圖可放大，來源見圖下連結；「資訊」分頁圖卡取自行程 Word 檔。</p>') +
+          "</footer>";
+        html += "</main>";
+        html += renderOverlays();
+
+        app.innerHTML = html;
+        bindEvents(stops);
+        if (ui.tab === "map") mountDayMap(stops);
+        scheduleReview();
+      }
+
+
+      // Entering 備份 silently re-requests storage protection and
+      // refreshes the capacity estimate; no manual button needed.
+      function enterTabHooks() {
+        if (ui.tab === "backup") {
+          requestPersistentStorage();
+          refreshStorageEstimate(true);
+        }
+      }
+
+      function wheelHtml(kind, options, value, ariaLabel, wide) {
+        var html = '<div class="wheel-col' + (wide ? " wide" : "") + '"><div class="wheel-wrap">' +
+          '<div class="wheel-band" aria-hidden="true"></div>' +
+          '<div class="wheel" role="listbox" tabindex="0" data-wheel="' + kind + '" aria-label="' + esc(ariaLabel) + '">' +
+          '<div class="wheel-inner">';
+        options.forEach(function (o) {
+          html += '<div class="wheel-item' + (o.value === value ? " selected" : "") + '" role="option" aria-selected="' +
+            (o.value === value) + '" aria-label="' + esc(o.aria || o.label) + '" data-wheel-value="' + o.value + '">' +
+            esc(o.label) + "</div>";
+        });
+        html += "</div></div></div></div>";
+        return html;
+      }
+      function minuteWheelOptions() {
+        var opts = [];
+        for (var v = -60; v <= 180; v += 5)
+          opts.push({ value: v, label: v < 0 ? "提早 " + (-v) + " 分" : v === 0 ? "準時" : "延誤 " + v + " 分" });
+        return opts;
+      }
+      function clockDiffOf(s) {
+        var planned = s.endMin != null ? s.endMin : s.startMin;
+        var diff = ui.clockHour * 60 + ui.clockMin - planned;
+        if (diff > 720) diff -= 1440;
+        if (diff < -720) diff += 1440;
+        return Math.max(-180, Math.min(600, diff));
+      }
+      function renderDelayPanel(s, delay, delayFromStop) {
+        var planned = s.endMin != null ? s.endMin : s.startMin;
+        var html = '<section class="delay-panel" aria-label="從' + esc(s.title) + '起延誤調整">';
+        html += "<h4>從這一站起調整</h4>";
+        html += '<p class="sub">' + (s.fixed
+          ? "這一站不可提早離開（固定場次／航班），延誤調整不會移動它；提早按「我離開了」會跳確認，趕不上會紅字警示。"
+          : s.deadlineStop
+            ? "這一站是期限型：" + fmt(s.deadlineMin) + " 前" +
+              (s.deadlineKind === "depart" ? "離開" : "抵達") +
+              "。可提早離開、不跳確認；推算會遲到時紅字警示，延誤會順延後續行程。"
+            : "調整的是離開這一站的時間；後續連鎖推算，空檔與不可提早離開站會吸收延誤。") + "</p>";
+        html += helpDetails("delay-ripple", "延誤推算說明",
+          '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
+        if (delay.offsetMin !== 0 && delay.anchorId === s.id && !delayHasImpact(s, delay.offsetMin))
+          html += '<p class="sub" style="font-weight:700;color:var(--accent)">目前延誤已被後面的空檔或不可提早離開站吸收，後續行程時間不變。</p>';
+        var thisShift = schedOf(s).shiftEnd;
+        html += '<p class="small" style="margin:0.5rem 0 0">這一站目前離開時間：<strong class="mono">' +
+          (thisShift > 0 ? "延誤 +" + thisShift + " 分" : thisShift < 0 ? "提早 " + (-thisShift) + " 分" : "準時") + "</strong>";
+        if (delay.offsetMin !== 0 && delay.fromSort !== s.sort)
+          html += '<span class="dim">（從「' + esc(delayFromStop ? delayFromStop.title : "") + "」起；套用後改為從這一站起計算）</span>";
+        html += "</p>";
+        // Automatic geolocation for this stop: radius preset + actual times.
+        var visit = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
+        var radius = geoRadiusFor(s);
+        var override = Number(store.geoRadius[String(s.id)]) || 0;
+        html += '<div class="wheel-block"><h4>自動定位（這一站）</h4>';
+        html += '<p class="sub">判定半徑 <strong>' + radius + " 公尺</strong>；停留滿 10 分鐘記抵達，離開超過 " +
+          geoExitRadiusFor(s) + " 公尺持續 5 分鐘記離開。" +
+          (store.geoEnabled ? "" : "目前自動定位關閉，可在上方卡片開啟。") + "</p>";
+        if (visit && (visit.arrivedAt || visit.departedAt)) {
+          html += '<p class="small" style="margin:0.5rem 0 0">實際' +
+            (visit.arrivedAt ? "抵達 <strong class=\"mono\">" + jstTime(new Date(visit.arrivedAt)) + "</strong>" : "") +
+            (visit.arrivedAt && visit.departedAt ? "・" : "") +
+            (visit.departedAt ? "離開 <strong class=\"mono\">" + jstTime(new Date(visit.departedAt)) + "</strong>" : "") +
+            ' <span class="dim">（' + esc(ui.simEnabled ? "模擬記錄" : geoVisitSourceText(visit)) + "）</span></p>";
+        }
+        html += '<div class="geo-radius-row"><label for="geo-radius-' + s.id + '">判定半徑微調</label>' +
+          '<select id="geo-radius-' + s.id + '" data-geo-radius="' + esc(s.id) + '" aria-label="判定半徑微調：' + esc(s.title) + '"' + (ui.simEnabled ? " disabled" : "") + ">";
+        html += '<option value="0"' + (override === 0 ? " selected" : "") + ">建議值 " +
+          (s.radius || radius) + " 公尺</option>";
+        [75, 100, 150, 200, 250, 300, 350, 450, 550, 600].forEach(function (r) {
+          html += '<option value="' + r + '"' + (override === r ? " selected" : "") + ">" + r + " 公尺</option>";
+        });
+        html += "</select></div></div>";
+        html += '<div class="btnrow">';
+        [10, 20, 30].forEach(function (n) {
+          html += '<button type="button" class="btn warn-btn" data-delay-quick="' + n +
+            '" aria-label="從' + esc(s.title) + "起延誤加 " + n + ' 分鐘">延誤 +' + n + " 分</button>";
+        });
+        html += '<button type="button" class="btn" data-delay-quick="-10" aria-label="從' + esc(s.title) + '起提早 10 分鐘">提早 10 分</button>';
+        html += '<button type="button" class="btn" data-delay-reset="1" aria-label="從' + esc(s.title) + '起延誤歸零">歸零</button>';
+        html += "</div>";
+        // Wheel 1: delay minutes
+        html += '<div class="wheel-block"><h4>捲動選延誤分鐘</h4>' +
+          '<p class="sub">滑動捲輪選分鐘（5 分鐘一格）</p>';
+        html += '<div class="wheel-row">' + wheelHtml("min", minuteWheelOptions(), ui.wheelMin, "延誤分鐘捲輪：" + s.title, true) + "</div>";
+        html += '<p class="wheel-preview" aria-live="polite">離開這站 <span class="big" id="wheel-min-preview">' +
+          delayText(ui.wheelMin) + "</span></p>";
+        html += '<button type="button" class="btn warn-btn full-btn" id="apply-wheel-min" aria-label="套用捲輪選擇">套用' +
+          (ui.wheelMin === 0 ? "（準時）" : " " + delayText(ui.wheelMin)) + "</button></div>";
+        // Wheel 2: actual departure time
+        var hourOpts = [], minOpts = [], h, m;
+        for (h = 0; h < 24; h++) hourOpts.push({ value: h, label: String(h).padStart(2, "0"), aria: h + "時" });
+        for (m = 0; m < 60; m += 5) minOpts.push({ value: m, label: String(m).padStart(2, "0"), aria: m + "分" });
+        var cd = clockDiffOf(s);
+        html += '<div class="wheel-block"><h4>捲動選實際出發時間</h4>' +
+          '<p class="sub">這站原定' + (s.endMin != null ? "結束／出發" : "開始") + " " + fmt(planned) +
+          "，捲到實際離開時間自動算延誤</p>";
+        html += '<div class="wheel-row"><div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;color:var(--dim);margin:0">時</p>' +
+          wheelHtml("hour", hourOpts, ui.clockHour, "實際出發小時捲輪：" + s.title, false) + "</div>" +
+          '<span class="mono" style="padding-top:5.5rem;font-size:1.25rem;font-weight:700" aria-hidden="true">:</span>' +
+          '<div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;color:var(--dim);margin:0">分</p>' +
+          wheelHtml("clockmin", minOpts, ui.clockMin, "實際出發分鐘捲輪：" + s.title, false) + "</div></div>";
+        html += '<p class="wheel-preview" aria-live="polite">實際出發 <strong class="mono" id="clock-preview">' +
+          fmt(ui.clockHour * 60 + ui.clockMin) + "</strong>，原定 " + fmt(planned) +
+          '，<span class="big" id="clock-diff-preview">' + delayText(cd) + "</span></p>";
+        html += '<button type="button" class="btn warn-btn full-btn" id="apply-clock" aria-label="套用實際出發時間">套用' +
+          (cd === 0 ? "（準時）" : " " + delayText(cd)) + "</button></div>";
+        html += "</section>";
+        return html;
+      }
+
+      function renderWishPanel(s) {
+        var items = wishItems(s.id);
+        var prog = wishProgress(s.id);
+        var html = '<section class="wish-panel" aria-label="我的清單：' + esc(s.title) + '">';
+        html += "<h4>我的清單" +
+          (prog.total ? ' <span class="wish-progress">已完成 ' + prog.done + "/" + prog.total + "</span>" : "") +
+          "</h4>";
+        html += '<p class="sub">在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>';
+        html += helpDetails("wish-storage", "清單與照片的儲存說明",
+          '<p>按「新增」即自動儲存，不需再按儲存；清單上方會顯示「✓ 已儲存 時間」，若顯示「儲存失敗」請先匯出完整備份 ZIP。還沒按新增的文字與已選照片也會先暫存在這支手機，關閉程式重開會還原。</p>' +
+          '<p>可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「備份」分頁看；建議定期在「備份」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
+          (wishStoragePersisted === true
+            ? '<p>本機儲存保護：已啟用。</p>'
+            : wishStoragePersisted === false
+              ? '<p>本機儲存保護：瀏覽器未核准，更建議定期匯出完整備份 ZIP當保險。</p>'
+              : ""));
+        if (ui.wishPhotoBusy) html += '<p class="wish-notice" role="status">照片處理中…</p>';
+        if (ui.wishNotice) html += '<p class="wish-notice" role="status">' + esc(ui.wishNotice) + "</p>";
+        if (ui.wishError) html += '<p class="wish-error" role="alert">' + esc(ui.wishError) + "</p>";
+        html += saveStatusHtml();
+        WISH_CATS.forEach(function (cat) {
+          var catItems = items.filter(function (w) { return w.cat === cat.key; });
+          html += '<div class="wish-cat"><h5>' + esc(cat.label) + "</h5>";
+          if (catItems.length) {
+            html += '<ul class="wish-items">';
+            catItems.forEach(function (w) {
+              var label = wishItemLabel(w);
+              var photo = w.photoId ? wishPhotoCache[w.photoId] : null;
+              html += "<li>";
+              // 文字在上、照片在下、操作按鈕在照片下方
+              var editing = ui.editingWish && ui.editingWish.id === w.id;
+              if (editing) {
+                html += '<span class="wish-edit"><input class="input" id="wish-edit-input" maxlength="200" ' +
+                  'placeholder="' + (w.photoId ? "文字可留空，只留照片" : "") + '" ' +
+                  'aria-label="編輯清單項目" value="' + esc(ui.editingWish.text) + '">' +
+                  '<button type="button" class="wish-mini" data-wish-save="1">儲存</button>' +
+                  '<button type="button" class="wish-mini" data-wish-cancel="1">取消</button></span>';
+              } else {
+                html += '<label><input type="checkbox" data-wish-check="' + esc(w.id) + '"' +
+                  (w.done ? " checked" : "") + ' aria-label="標記完成：' + esc(label) + '">' +
+                  '<span' + (w.done ? ' class="done-text"' : "") + ">" + esc(label) + "</span></label>";
+              }
+              if (w.photoId && photo) {
+                html += '<button type="button" class="wish-thumb" data-wish-photo-zoom="' + w.id +
+                  '" aria-label="放大照片：' + esc(label) + '"><img src="' + esc(photoThumbUrl(photo)) +
+                  '" alt="清單照片：' + esc(label) + '"></button>';
+              } else if (w.photoId) {
+                html += '<span class="wish-thumb-ph">' +
+                  (wishPhotoLoadOk ? "照片遺失"
+                    : wishPhotoLoadState === "error" ? "照片讀取失敗" : "照片載入中…") +
+                  "</span>";
+                if (wishPhotoLoadOk) {
+                  html += '<p class="wish-missing-note">這支手機找不到這張照片的檔案。可能曾用不同開啟方式（其他瀏覽器／LINE 等資料不互通），或瀏覽器清除了本機照片。按「換照片」可重新選原圖；若之前匯出過備份（ZIP／JSON），可到「備份」分頁「從備份還原」。</p>' +
+                    '<span class="wish-actions"><button type="button" class="wish-mini wish-photo-btn" data-wish-photo-retry="1">重新讀取照片</button></span>';
+                } else if (wishPhotoLoadState === "error") {
+                  html += '<p class="wish-missing-note">照片暫時讀不出來，不一定遺失。按「重新讀取照片」再試；若仍失敗，請固定用同一個網址（或主畫面圖示）開啟，不要換其他瀏覽器／LINE 等不同開啟方式。</p>' +
+                    '<span class="wish-actions"><button type="button" class="wish-mini wish-photo-btn" data-wish-photo-retry="1">重新讀取照片</button></span>';
+                }
+              }
+              if (!editing) {
+                html += '<span class="wish-actions">' +
+                  '<button type="button" class="wish-mini wish-photo-btn" data-wish-photo-pick="' + w.id +
+                  '" aria-label="' + (w.photoId ? "更換照片：" : "加照片：") + esc(label) + '">' +
+                  (w.photoId ? "換照片" : "加照片") + "</button>" +
+                  (w.photoId
+                    ? '<button type="button" class="wish-mini danger" data-wish-photo-remove="' + w.id +
+                      '" aria-label="移除照片：' + esc(label) + '">移除照片</button>'
+                    : "") +
+                  '<button type="button" class="wish-mini" data-wish-edit="' + w.id +
+                  '" aria-label="編輯：' + esc(label) + '">編輯</button>' +
+                  '<button type="button" class="wish-mini danger" data-wish-del="' + w.id +
+                  '" aria-label="刪除：' + esc(label) + '">刪除</button></span>';
+              }
+              html += "</li>";
+            });
+            html += "</ul>";
+          }
+          var draft = ui.wishDraftPhotos[wishKey(s.id, cat.key)];
+          if (draft) {
+            html += '<div class="wish-draft"><span class="t">照片已選好，可不填文字直接按「新增」。</span>' +
+              '<img src="' + esc(photoThumbUrl(draft)) + '" alt="已選的清單照片預覽">' +
+              '<span class="wish-actions">' +
+              '<button type="button" class="wish-mini wish-photo-btn" data-wish-draft-pick="' + cat.key +
+              '" aria-label="更換已選照片：' + esc(cat.label) + '">換照片</button>' +
+              '<button type="button" class="wish-mini danger" data-wish-draft-remove="' + cat.key +
+              '" aria-label="移除已選照片：' + esc(cat.label) + '">移除</button></span></div>';
+          }
+          html += '<div class="wish-add"><input class="input" data-wish-input="' + cat.key +
+            '" maxlength="200" placeholder="' + esc(cat.hint) + '" aria-label="新增' + esc(cat.label) +
+            '項目：' + esc(s.title) + '" value="' + esc(ui.wishInputs[wishKey(s.id, cat.key)] || "") + '">' +
+            (draft ? "" :
+              '<button type="button" class="btn wish-photo-btn" data-wish-draft-pick="' + cat.key +
+              '" aria-label="為' + esc(cat.label) + '項目加照片">加照片</button>') +
+            '<button type="button" class="btn primary" data-wish-add="' + cat.key +
+            '" aria-label="新增' + esc(cat.label) + '項目">新增</button></div>';
+          html += "</div>";
+        });
+        html += "</section>";
+        return html;
+      }
+
+      function renderVisitLine(s) {
+        if (ui.simEnabled) {
+          var sv = ui.simVisits[s.id];
+          if (!sv || (!sv.arrivedAt && !sv.departedAt)) return "";
+          return '<div class="visit-line"><span class="v-main">模擬實際' +
+            (sv.arrivedAt ? "抵達 " + jstTime(new Date(sv.arrivedAt)) : "") +
+            (sv.arrivedAt && sv.departedAt ? "・" : "") +
+            (sv.departedAt ? "離開 " + jstTime(new Date(sv.departedAt)) : "") +
+            '</span><span class="v-src">模擬記錄，不寫入真實資料</span></div>';
+        }
+        var v = geoVisit(s.id);
+        var track = store.geoTrack;
+        var html = "";
+        if (v && (v.arrivedAt || v.departedAt)) {
+          html += '<div class="visit-line"><span class="v-main">實際' +
+            (v.arrivedAt ? "抵達 " + jstTime(new Date(v.arrivedAt)) : "") +
+            (v.arrivedAt && v.departedAt ? "・" : "") +
+            (v.departedAt ? "離開 " + jstTime(new Date(v.departedAt)) : "") + "</span>" +
+            '<span class="v-src">' + esc(geoVisitSourceText(v)) +
+            (v.firstSeenAt && v.arrivedAt && v.firstSeenAt !== v.arrivedAt
+              ? "・首次發現 " + jstTime(new Date(v.firstSeenAt)) : "") + "</span>" +
+            '<button type="button" class="visit-mini" data-visit-edit="' + s.id +
+            '" aria-label="編輯實際抵達離開時間：' + esc(s.title) + '">編輯</button>' +
+            '<button type="button" class="visit-mini danger" data-visit-clear="' + s.id +
+            '" aria-label="清除實際抵達離開記錄：' + esc(s.title) + '">清除</button></div>';
+        } else if (track && track.stopId === s.id) {
+          html += '<div class="visit-line"><span class="v-main">' +
+            (geoPendingConfirm(s.id) ? "待確認：請在上方視窗核對抵達／離開時間" :
+             track.phase === "candidate"
+               ? "間歇判定中：首次發現 " + jstTime(new Date(track.enteredAt)) +
+                 "，滿 10 分鐘確認抵達"
+               : track.phase === "exiting" ? "定位判定中：離開持續 5 分鐘記錄離開"
+               : "定位判定中：正在這一站") +
+            '</span>' + (store.geoEnabled ? "" :
+              '<span class="v-src">自動定位目前關閉，可按下方「我到了」</span>') + "</div>";
+        } else if (geoPendingConfirm(s.id)) {
+          html += '<div class="visit-line"><span class="v-main">待確認：請在上方視窗核對抵達／離開時間</span></div>';
+        }
+        if (ui.openVisitEditId === s.id) {
+          html += '<section class="visit-edit" aria-label="編輯實際時間：' + esc(s.title) + '">';
+          html += "<h4>編輯實際抵達／離開（日本時間）</h4>";
+          html += '<p class="sub" style="margin:0.25rem 0 0;font-size:0.875rem;color:var(--dim)">留空表示未記錄；修正後請再用延誤調整順延。</p>';
+          html += '<div class="grid2" style="margin-top:0.5rem">';
+          html += '<label class="field">實際抵達<input class="input" type="time" id="visit-arrived" value="' +
+            esc(ui.visitEdit.arrived) + '" aria-label="實際抵達時間：' + esc(s.title) + '"></label>';
+          html += '<label class="field">實際離開<input class="input" type="time" id="visit-departed" value="' +
+            esc(ui.visitEdit.departed) + '" aria-label="實際離開時間：' + esc(s.title) + '"></label>';
+          html += "</div>";
+          if (ui.visitError) html += '<p class="error" role="alert">' + esc(ui.visitError) + "</p>";
+          html += '<div class="btnrow"><button type="button" class="btn primary" data-visit-save="' + esc(s.id) + '">儲存實際時間</button>' +
+            '<button type="button" class="btn" data-visit-cancel="1">取消</button></div>';
+          html += "</section>";
+        }
+        return html;
+      }
+
+      function renderPlan(stops, delay) {
+        var warnings = warningsFor(stops);
+        var html = renderSunTide(ui.day);
+        html += '<div style="margin-top:1rem">' + renderGeoCard() + "</div>";
+        var delayFromStop = delay.anchorId ? stopById(delay.anchorId)
+          : stops.filter(function (s) { return s.sort === delay.fromSort; })[0];
+        html += '<section class="card delay-summary" aria-label="延誤調整摘要">';
+        if (delay.offsetMin !== 0) {
+          html += "<p>目前<strong>" + (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin : "提早 " + (-delay.offsetMin)) +
+            " 分</strong>，離開「" + esc(delayFromStop ? delayFromStop.title : "指定行程點") +
+            '」起連鎖推算</p>';
+          html += '<button type="button" class="btn" data-delay-reset-all="1">歸零</button>';
+        } else {
+          html += '<p class="dim"><strong style="color:var(--text)">延誤調整：</strong>每站卡片右上角可調整；自動定位與「我到了／我離開了」也會記錄，後續時間連鎖推算。</p>';
+          html += helpDetails("delay-how", "延誤調整怎麼運作",
+            '<p>開啟上方自動定位後，每次開程式會間歇判定抵達／離開（不確定時跳確認），程式開著也會持續判定；每站卡片可按「我到了／我離開了」直接記錄。也可以在任一行程卡右上角按「延誤調整」，用快速按鈕或捲動選擇分鐘／實際出發時間手動調整。</p>' +
+            '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
+        }
+        html += "</section>";
+
+        html += '<ol class="timeline">';
+        stops.forEach(function (s, i) {
+          var sc = schedOf(s);
+          var skipped = isSkipped(s);
+          var spent = stopTotal(s.id);
+          html += '<li class="card' + (skipped ? " stop-skipped" : "") + '"><div class="stop-head"><div>';
+          html += '<p class="stop-time mono">' + fmt(sc.start);
+          if (s.endMin != null) html += '<span class="end"> – ' + fmt(sc.end) + "</span>";
+          html += "</p>";
+          if (sc.shiftStart !== 0 || sc.shiftEnd !== 0) {
+            html += '<p class="orig-time mono">原定 ' + fmt(s.startMin) +
+              (s.endMin != null ? " – " + fmt(s.endMin) : "") + "</p>";
+          }
+          if (s.deadlineMin != null)
+            html += '<p class="small" style="margin:0.15rem 0 0;font-weight:700;color:var(--warn-text)">' +
+              esc(deadlineBadge(s)) + (s.fixed ? "（固定場次）" : "") + "</p>";
+          html += '</div><div class="stop-side">';
+          var delayHere = delay.offsetMin !== 0 && delay.anchorId === s.id;
+          html += '<button type="button" class="btn-delay' + (delayHere ? " active" : "") +
+            '" data-delay-toggle="' + s.sort + '" aria-expanded="' + (ui.openDelaySort === s.sort) +
+            '" aria-label="延誤調整：' + esc(s.title) + '">' +
+            (delayHere ? (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin + " 分" : "提早 " + (-delay.offsetMin) + " 分") : "延誤調整") +
+            " " + (ui.openDelaySort === s.sort ? "▴" : "▾") + "</button>";
+          var prog = wishProgress(s.id);
+          html += '<button type="button" class="btn-list' + (ui.openListId === s.id ? " active" : "") +
+            '" data-list-toggle="' + esc(s.id) + '" aria-expanded="' + (ui.openListId === s.id) +
+            '" aria-label="我的清單：' + esc(s.title) +
+            (prog.total ? "，已完成 " + prog.done + "/" + prog.total : "") + '">我的清單' +
+            (prog.total ? " " + prog.done + "/" + prog.total : "") +
+            " " + (ui.openListId === s.id ? "▴" : "▾") + "</button>";
+          if (s.fixed) html += '<span class="badge-fixed">不可提早離開</span>';
+          if (skipped) html += '<span class="badge-skip">已略過</span>';
+          if (s.deadlineMin != null && !s.fixed)
+            html += '<span class="badge-fixed badge-deadline">' + esc(deadlineBadge(s)) + "</span>";
+          if (s.funpass)
+            html += '<button type="button" class="badge-funpass" data-goto-info="1" aria-label="查看 FunPASS 適用範圍">' +
+              esc(s.funpass) + "</button>";
+          html += "</div></div>";
+          html += '<h3 class="stop-title">' + (i + 1) + ". " + esc(s.title) +
+            (myPhotosOf(s.id).length
+              ? ' <span class="badge-fixed">我的照片 ' + myPhotosOf(s.id).length + " 張</span>"
+              : "") + "</h3>";
+          if (s.bufferAfterMin)
+            html += '<p class="small dim" style="margin:0.25rem 0 0">之後約 ' +
+              s.bufferAfterMin + " 分可壓縮緩衝</p>";
+          if (skipped)
+            html += '<p class="notes">已略過，後續已提早；按「已略過，取消」恢復。</p>';
+          if (warnings[s.id]) html += '<p class="alert" role="alert">⚠ ' + esc(warnings[s.id]) + "</p>";
+          html += renderVisitLine(s);
+          html += renderVisitActions(s, false);
+          if (ui.openDelaySort === s.sort) html += renderDelayPanel(s, delay, delayFromStop);
+          if (ui.openListId === s.id) html += renderWishPanel(s);
+          html += stopPhotos(s);
+          if (s.notes) html += '<p class="notes">' + esc(s.notes) + "</p>";
+          if (s.title.indexOf("OTS 接駁點") >= 0) {
+            html += '<p class="notes">路線：① 國際線入境大廳前方自動門出去，向右轉一直直行。' +
+              "② 朝國內線方向前進，中間會經過斑馬線，不用懷疑繼續前行。" +
+              "③ 一路直行到國內線後，穿越左手邊人行道到 10A 巴士站，尋找 OTS 舉牌工作人員報到。正常步行約 7–10 分鐘。</p>";
+            html += infoImage("assets/ots-route.jpg", "OTS 租車取車路線（那霸機場一樓平面圖）",
+              "OTS 取車路線圖：國際線入境後步行到 10A 巴士站的路線與照片");
+          }
+          if (s.parkMapcode && s.parkMapcode !== s.mapcode) {
+            html += '<button type="button" class="mapcode" data-copy="' + esc(s.parkMapcode) +
+              '" aria-label="複製停車場 MapCode ' + esc(s.parkMapcode) + '">' +
+              '<span class="mc-label">停車場 MapCode（點按複製）</span>' +
+              '<span class="mc-code mono">' + esc(s.parkMapcode) + "</span>" +
+              (ui.copied === s.parkMapcode ? '<span class="mc-copied">已複製 ✓</span>' : "") +
+              "</button>";
+          }
+          if (s.mapcode) {
+            html += '<button type="button" class="mapcode" data-copy="' + esc(s.mapcode) +
+              '" aria-label="複製 MapCode ' + esc(s.mapcode) + '">' +
+              '<span class="mc-label">' +
+              (s.mapcodeNote ? esc(s.mapcodeNote) + " " : "") +
+              (s.parkMapcode === s.mapcode ? "停車場 MapCode" : "MapCode") +
+              '（點按複製，輸入車機）</span>' +
+              '<span class="mc-code mono">' + esc(s.mapcode) + "</span>" +
+              (ui.copied === s.mapcode ? '<span class="mc-copied">已複製 ✓</span>' : "") +
+              "</button>";
+          }
+            
+          if (s.tel) {
+            html += '<button type="button" class="mapcode" data-copy="' + esc(s.tel) +
+              '" aria-label="複製電話 ' + esc(s.tel) + '">' +
+              '<span class="mc-label">日本電話（可輸入車機，點按複製）</span>' +
+              '<span class="mc-code tel-code mono">' + esc(s.tel) + "</span>" +
+              (ui.copied === s.tel ? '<span class="mc-copied">已複製 ✓</span>' : "") +
+              "</button>";
+            html += '<div class="btnrow"><a class="btn" href="' + esc(telHref(s.tel)) +
+              '" aria-label="撥打電話 ' + esc(s.tel) + '">撥打 ' + esc(s.tel) + "</a></div>";
+            if (s.telNote) html += '<p class="mapcode-note">' + esc(s.telNote) + "</p>";
+          }
+          html += '<div class="btnrow"><a class="btn primary" href="' + esc(navUrl(s)) +
+            '" target="_blank" rel="noopener noreferrer">' + esc(navTargetLabel(s)) + "</a>" +
+            '<button type="button" class="btn' + (skipped ? " warn-btn" : "") +
+            '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
+            '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
+            (skipped ? "取消略過" : "略過此站") + "</button></div>";
+          var meta = "";
+          if (spent > 0) meta += "此站已花 " + jpy(spent) + expensesTwdText(store.expenses.filter(function (e) { return e.stopId === s.id; })) + "　";
+          if (i < stops.length - 1)
+            meta += "→ 下一站：" + segmentLabel(s, stops[i + 1]);
+          if (meta) html += '<p class="stop-meta">' + esc(meta) + "</p>";
+          html += renderMyPhotos(s);
+          html += "</li>";
+        });
+        html += "</ol>";
+        return html;
+      }
+
+      // Day-map selection: tapping a numbered pin (or its row below) opens a
+      // popup with the stop's name, time, Google navigation and MapCode.
+      // The popup is updated in place, never via render(), so the map keeps
+      // its zoom/pan; ui.mapSelectedId only restores it after a re-render.
+      var dayMapHandle = null;
+      var dayMapStops = [];
+
+      function plottedOf(stops) {
+        var plotted = [];
+        stops.forEach(function (s, i) {
+          if (s.lat != null && s.lng != null)
+            plotted.push({ label: (i + 1) + ". " + s.title, lat: s.lat, lng: s.lng, num: i + 1, stop: s });
+        });
+        return plotted;
+      }
+
+      function mapDetailHtml(s, num) {
+        var html = '<div class="map-detail-head"><div style="flex:1;min-width:0">' +
+          '<p class="map-detail-title"><span class="num-badge">' + num + "</span>" + esc(s.title) +
+          (isSkipped(s) ? ' <span class="badge-skip">已略過</span>' : "") + "</p>" +
+          '<p class="map-detail-time mono">原定時間 ' + fmt(s.startMin) +
+          (s.endMin != null ? " – " + fmt(s.endMin) : "") +
+          (s.fixed ? ' <span class="badge-fixed">不可提早離開</span>' : "") +
+          (s.deadlineMin != null
+            ? ' <span class="badge-fixed badge-deadline">' +
+              (s.fixed ? fmt(s.deadlineMin) + " 前集合" : esc(deadlineBadge(s))) + "</span>"
+            : "") +
+          (distFromMeKm(s) != null
+            ? ' <span class="badge-fixed">距你直線 ' + fmtKm(distFromMeKm(s)) + "</span>" : "") +
+          (s.lat == null ? "（地圖未標示此站）" : "") + "</p></div>" +
+          '<button type="button" class="map-detail-close" data-map-close="1" aria-label="關閉站點資訊">✕</button></div>';
+        if (s.notes)
+          html += '<p class="small" style="margin:0.5rem 0 0;line-height:1.7">' + esc(s.notes) + "</p>";
+        html += '<div class="btnrow"><a class="btn primary" href="' + esc(navUrl(s)) +
+          '" target="_blank" rel="noopener noreferrer">Google 導航到此站</a>';
+        if (s.tel)
+          html += '<a class="btn" href="' + esc(telHref(s.tel)) +
+            '" aria-label="撥打電話 ' + esc(s.tel) + '">撥打 ' + esc(s.tel) + "</a>";
+        html += '<button type="button" class="btn" data-map-step="-1" aria-label="上一站">‹ 上一站</button>' +
+          '<button type="button" class="btn" data-map-step="1" aria-label="下一站">下一站 ›</button></div>';
+        function codeBlock(code, label) {
+          return '<button type="button" class="mapcode" data-map-copy="' + esc(code) +
+            '" aria-label="複製 ' + esc(label) + " " + esc(code) + '">' +
+            '<span class="mc-label">' + esc(label) + "（點按複製，輸入車機）</span>" +
+            '<span class="mc-code mono">' + esc(code) + "</span>" +
+            (ui.copied === code ? '<span class="mc-copied">已複製 ✓</span>' : "") +
+            "</button>";
+        }
+        if (s.mapcode)
+          html += codeBlock(s.mapcode,
+            (s.mapcodeNote ? s.mapcodeNote + " " : "") + "MapCode");
+        if (s.parkMapcode && s.parkMapcode !== s.mapcode)
+          html += codeBlock(s.parkMapcode, "停車場 MapCode");
+        var nearby = dayMapStops.map(function (o, i) {
+          return { stop: o, num: i + 1, km: distKm(s, o) };
+        }).filter(function (x) {
+          return x.stop.id !== s.id && x.km != null && x.km <= 2;
+        });
+        if (nearby.length) {
+          html += '<p class="small dim" style="margin:0.75rem 0 0.25rem;font-weight:700">附近站點（標記重疊時點這裡切換）：</p>' +
+            '<div class="btnrow" style="margin-top:0">';
+          nearby.forEach(function (x) {
+            html += '<button type="button" class="btn" data-map-nearby="' + esc(x.stop.id) +
+              '" aria-label="切換到附近站點：' + esc(x.stop.title) + '">' +
+              x.num + ". " + esc(x.stop.title) + " " + fmt(x.stop.startMin) + "</button>";
+          });
+          html += "</div>";
+        }
+        return html;
+      }
+
+      function selectMapStop(stopId, opts) {
+        opts = opts || {};
+        ui.mapSelectedId = stopId;
+        var detail = document.getElementById("map-detail");
+        var rows = document.querySelectorAll("[data-map-row]");
+        rows.forEach(function (row) {
+          var li = row.closest("li");
+          if (li) li.classList.toggle("map-selected", row.getAttribute("data-map-row") === String(stopId));
+        });
+        if (!detail) return;
+        if (stopId == null) {
+          detail.hidden = true;
+          detail.innerHTML = "";
+          return;
+        }
+        var num = 0, stop = null;
+        dayMapStops.forEach(function (s, i) { if (s.id === stopId) { stop = s; num = i + 1; } });
+        if (!stop) { detail.hidden = true; detail.innerHTML = ""; return; }
+        detail.innerHTML = mapDetailHtml(stop, num);
+        detail.hidden = false;
+        if (opts.scrollToMap) {
+          var wrap = document.getElementById("day-map-wrap");
+          if (wrap) wrap.scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      function renderMap(stops) {
+        dayMapStops = stops;
+        // Auto-location toggle lives only on 行程／地圖; 現在／記帳／
+        // 結算／影音／備份／資訊 stay free of it.
+        var html = renderGeoCard();
+        html += '<h2 style="margin-top:1rem">本日行程點位置</h2>';
+        html += '<p class="small dim" style="margin:0.25rem 0 0">編號依行程順序，點標記或下方清單看該站資訊。</p>';
+        html += helpDetails("map-how", "地圖說明",
+          '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。開啟自動定位後，站點資訊會顯示距你直線距離。</p>');
+        var selected = null, selectedNum = 0;
+        stops.forEach(function (s, i) {
+          if (s.id === ui.mapSelectedId) { selected = s; selectedNum = i + 1; }
+        });
+        if (!ui.mapFailed) {
+          html += '<div class="map-wrap" id="day-map-wrap">' +
+            '<div class="map-box" id="day-map" aria-label="本日行程地圖"></div>' +
+            '<div class="map-detail" id="map-detail" aria-live="polite"' +
+            (selected ? "" : " hidden") + ">" +
+            (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div></div>";
+        } else {
+          html += '<figure class="map-fallback" style="margin:0.75rem 0 0">' +
+            '<img src="assets/okinawa-map.png" alt="沖繩地圖，標示主要行程點約略位置" width="800" height="600">' +
+            '<figcaption class="tiny dim" style="margin-top:0.25rem">互動地圖無法載入，顯示沖繩總覽圖。 ' +
+            '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style="color:inherit">© OpenStreetMap contributors</a>' +
+            "</figcaption></figure>" +
+            '<div class="map-detail static" id="map-detail" aria-live="polite"' +
+            (selected ? "" : " hidden") + ">" +
+            (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div>";
+        }
+        html += '<ol class="map-list">';
+        stops.forEach(function (s, i) {
+          html += '<li class="card' + (s.id === ui.mapSelectedId ? " map-selected" : "") +
+            '" style="padding:0.75rem">' +
+            '<button type="button" class="map-row-btn" data-map-row="' + s.id +
+            '" aria-label="在地圖上選取第 ' + (i + 1) + " 站：" + esc(s.title) + '">' +
+            '<span style="font-weight:600"><span class="num-badge">' + (i + 1) + "</span>" + esc(s.title) +
+            (isSkipped(s) ? ' <span class="badge-skip">已略過</span>' : "") +
+            '<span class="mono small dim" style="margin-left:0.5rem">' + fmt(s.startMin) + "</span>" +
+            (s.lat == null ? '<span class="tiny dim" style="margin-left:0.5rem">（地圖未標示）</span>' : "") +
+            (distFromMeKm(s) != null
+              ? '<span class="badge-fixed" style="margin-left:0.5rem">距你直線 ' +
+                fmtKm(distFromMeKm(s)) + "</span>" : "") +
+            '<span class="tiny dim" style="margin-left:0.5rem">' +
+            (s.id === ui.mapSelectedId ? "已選取 ↑" : "點看資訊") + "</span>" +
+            "</span></button>";
+          if (i < stops.length - 1)
+            html += '<p class="travel-line">↓ 到下一站：' + esc(segmentLabel(s, stops[i + 1])) + "</p>";
+          html += "</li>";
+        });
+        html += "</ol>";
+        return html;
+      }
+
+      function mountDayMap(stops) {
+        dayMapHandle = null;
+        var el = document.getElementById("day-map");
+        if (!el || ui.mapFailed) return;
+        var plotted = plottedOf(stops);
+        var fail = function () {
+          if (!ui.mapFailed) { ui.mapFailed = true; render(); }
+        };
+        // Reliable pin taps on touch screens: the map control only reports
+        // pin selection from a DOM click, and on iPhone the map's own touch
+        // gesture handling swallows the synthesized click after a tap, so
+        // tapping a numbered circle did nothing. Listen ourselves in the
+        // capture phase (before the map canvas handlers) for touchend /
+        // pointerup / click on a pin, and select the stop directly. A tap
+        // that moved is a map drag, not a selection, and is left alone.
+        var pinTapStarts = { touch: null, pointer: null };
+        var lastPinTap = { index: -1, at: 0 };
+        function pinIndexOf(target) {
+          var pin = target && target.closest ? target.closest("[data-map-pin]") : null;
+          // No el.contains check: selecting re-renders the pin, detaching
+          // the original touch target before touchend/click arrive.
+          if (!pin) return null;
+          var index = Number(pin.getAttribute("data-map-pin"));
+          return plotted[index] ? index : null;
+        }
+        function choosePin(index) {
+          var now = Date.now();
+          if (lastPinTap.index === index && now - lastPinTap.at < 800) return;
+          lastPinTap = { index: index, at: now };
+          if (dayMapHandle) dayMapHandle.selectPlace(index);
+          selectMapStop(plotted[index].stop.id);
+        }
+        function tapStart(slot, index, x, y, id) {
+          pinTapStarts[slot] = index == null ? null
+            : { index: index, x: x, y: y, id: id, at: Date.now() };
+        }
+        function tapEnd(slot, index, x, y, id) {
+          var start = pinTapStarts[slot];
+          pinTapStarts[slot] = null;
+          if (!start || index == null || index !== start.index) return false;
+          if (id != null && start.id != null && id !== start.id) return false;
+          if (Date.now() - start.at > 1000) return false;
+          var dx = x - start.x, dy = y - start.y;
+          if (dx * dx + dy * dy > 14 * 14) return false;
+          choosePin(index);
+          return true;
+        }
+        el.addEventListener("touchstart", function (ev) {
+          if (ev.touches.length !== 1) { pinTapStarts.touch = null; return; }
+          var t = ev.touches[0];
+          tapStart("touch", pinIndexOf(ev.target), t.clientX, t.clientY, t.identifier);
+        }, { capture: true, passive: true });
+        el.addEventListener("touchend", function (ev) {
+          var t = ev.changedTouches && ev.changedTouches[0];
+          if (!t) return;
+          if (tapEnd("touch", pinIndexOf(ev.target), t.clientX, t.clientY, t.identifier)) {
+            // Swallow the tap so the map does not also treat it as a
+            // background tap (which would clear the selection) or zoom.
+            ev.preventDefault();
+            ev.stopPropagation();
+          }
+        }, { capture: true, passive: false });
+        el.addEventListener("touchcancel", function () { pinTapStarts.touch = null; },
+          { capture: true, passive: true });
+        el.addEventListener("pointerdown", function (ev) {
+          tapStart("pointer", pinIndexOf(ev.target), ev.clientX, ev.clientY, ev.pointerId);
+        }, true);
+        el.addEventListener("pointerup", function (ev) {
+          tapEnd("pointer", pinIndexOf(ev.target), ev.clientX, ev.clientY, ev.pointerId);
+        }, true);
+        el.addEventListener("click", function (ev) {
+          var index = pinIndexOf(ev.target);
+          if (index == null) return;
+          choosePin(index);
+          ev.stopPropagation();
+        }, true);
+        el.addEventListener("keydown", function (ev) {
+          if (ev.key !== "Enter" && ev.key !== " ") return;
+          var index = pinIndexOf(ev.target);
+          if (index == null) return;
+          ev.preventDefault();
+          choosePin(index);
+        }, true);
+        try {
+          if (!window.OkinawaMap || !window.OkinawaMap.mountDayMap) { fail(); return; }
+          dayMapHandle = window.OkinawaMap.mountDayMap(el, {
+            places: plotted,
+            onSelectPlace: function (index) {
+              selectMapStop(index == null ? null : plotted[index].stop.id);
+            }
+          }, fail);
+          // Restore the selected pin after a re-render (day/tab switch back).
+          if (dayMapHandle && ui.mapSelectedId != null) {
+            for (var i = 0; i < plotted.length; i++) {
+              if (plotted[i].stop.id === ui.mapSelectedId) { dayMapHandle.selectPlace(i); break; }
+            }
+          }
+        } catch (e) { fail(); }
+      }
+
+      function taxFreeResultHtml(n, mode, rate) {
+        if (!(n > 0))
+          return '<p class="small dim" style="margin:0.5rem 0 0">在上方金額欄輸入同一家店今天的購物總額，立即看是否滿 \u00a55,000 門檻、退稅後實付多少。</p>';
+        var excl = mode === "excl" ? n : n / 1.1;
+        var incl = mode === "excl" ? n * 1.1 : n;
+        var tax = incl - excl;
+        var ok = excl >= 5000;
+        var twd = function (v) {
+          return rate != null ? "（\u2248 NT$" + Math.round(v * rate).toLocaleString() + "）" : "";
+        };
+        var h = '<p class="mono" style="font-size:1.1rem;font-weight:700;margin:0.5rem 0 0">' +
+          (ok ? "\u2713 已達門檻" : "\u2717 未達門檻") +
+          "：未稅 " + jpy(Math.round(excl)) + twd(excl) + "</p>";
+        if (!ok) {
+          h += '<p class="small" style="margin:0.25rem 0 0">還差未稅 ' + jpy(Math.ceil(5000 - excl)) +
+            "（含稅約 " + jpy(Math.ceil(5500 - incl)) + "）才滿 \u00a55,000。</p>";
+          h += '<p class="small" style="margin:0.25rem 0 0;line-height:1.7">未達門檻，含消費稅 ' +
+            jpy(Math.round(tax)) + " 不可退・預估退稅 " + jpy(0) +
+            "・實付含稅價 " + jpy(Math.round(incl)) + twd(incl) + "</p>";
+        } else {
+          h += '<p class="small" style="margin:0.25rem 0 0;line-height:1.7">含稅價 ' + jpy(Math.round(incl)) + twd(incl) +
+            "・預估退稅約 " + jpy(Math.round(tax)) + twd(tax) +
+            "・退稅後實付約 " + jpy(Math.round(excl)) + twd(excl) + "</p>";
+        }
+        return h;
+      }
+
+      function taxModeLabel(mode) { return mode === "excl" ? "未稅" : "含稅"; }
+
+      // True while the amount field still holds exactly the figure an
+      // apply-conversion produced. In that state the toggle is an undo,
+      // not a relabel: switching back restores the original amount, so
+      // apply -> toggle -> apply cycles between the same two figures and
+      // can never compound (1000 excl -> 1100 incl, never 1210).
+      function taxConversionActive(n, mode) {
+        var c = ui.taxConversion;
+        return !!(c && n === c.toAmount && mode === c.toMode);
+      }
+      function clearTaxConversion() {
+        ui.taxConversion = null;
+        ui.taxFreeNotice = null;
+      }
+
+      // The amount worth offering to record instead of the typed figure,
+      // i.e. what will actually be paid after the tax-free rules:
+      // - typed incl and pre-tax total clears \u00a55,000: net-of-refund excl
+      // - typed excl below the threshold: the store charges incl, so gross
+      // Otherwise the field already holds the amount actually paid.
+      // Returns { amount, mode } for the converted figure, or null.
+      function taxFreeApplyAmount(n, mode) {
+        if (!(n > 0)) return null;
+        if (mode === "incl") {
+          var excl = Math.round(n / 1.1);
+          return excl >= 5000 ? { amount: excl, mode: "excl" } : null;
+        }
+        if (n < 5000) {
+          var incl = Math.round(n * 1.1);
+          return incl > n ? { amount: incl, mode: "incl" } : null;
+        }
+        return null;
+      }
+
+      // What the apply button / note under the tax-free result should say.
+      // Every state explains itself: previously the button silently did
+      // nothing when the amount was already the pre-tax price (net paid
+      // equals the amount), which read as a broken button.
+      function taxFreeApplyState(n, mode) {
+        if (taxConversionActive(n, mode)) {
+          var c = ui.taxConversion;
+          return {
+            btn: null,
+            applied: true,
+            note: "\u2713 已把金額從" + taxModeLabel(c.fromMode) + " " +
+              jpy(Math.round(c.fromAmount)) + " 改成" +
+              (c.toMode === "excl" ? "退稅後實付（未稅）" : "實付含稅價") + " " +
+              jpy(c.toAmount) + "。確認分類與付款方式後，按下方「記帳」完成；" +
+              "若切回「" + taxModeLabel(c.fromMode) + "」，會還原原金額 " +
+              jpy(Math.round(c.fromAmount)) + "，不會重複計算。"
+          };
+        }
+        var notice = ui.taxFreeNotice ? ui.taxFreeNotice + " " : "";
+        if (!(n > 0))
+          return { btn: null, note: ui.taxFreeNotice || "", applied: !!ui.taxFreeNotice };
+        var conv = taxFreeApplyAmount(n, mode);
+        if (conv != null)
+          return {
+            btn: "把金額改成" + (conv.mode === "excl" ? "退稅後實付 " : "實付含稅價 ") + jpy(conv.amount),
+            note: notice + "按下只會把上方金額改成 " + jpy(conv.amount) + "（" +
+              taxModeLabel(conv.mode) + "），還要再按下方「記帳」才會存入；不按就以" +
+              taxModeLabel(mode) + " " + jpy(Math.round(n)) + " 記帳。",
+            applied: !!ui.taxFreeNotice
+          };
+        if (mode === "excl" && n >= 5000)
+          return {
+            btn: null,
+            note: notice + "上方已是未稅價，退稅後實付就是 " + jpy(Math.round(n)) +
+              "，不用再改金額；確認分類與付款方式後，直接按下方「記帳」即可。",
+            applied: !!ui.taxFreeNotice
+          };
+        if (mode === "excl")
+          return {
+            btn: null,
+            note: notice + "未達門檻不能退稅，店內會收含稅價；金額太小無法換算，" +
+              "請直接填含稅價，再按下方「記帳」。",
+            applied: !!ui.taxFreeNotice
+          };
+        return {
+          btn: null,
+          note: notice + "未達門檻不能退稅，上方已是實付含稅價，直接按下方「記帳」即可。",
+          applied: !!ui.taxFreeNotice
+        };
+      }
+
+      // ---- 備份 tab (MVP architecture): capacity + export + restore ----
+      // Everything storage-related lives here only; 記帳 keeps entry/detail
+      // and 資訊 keeps reference info.
+      function renderBackup() {
+        var html = '<div class="stack">';
+        html += renderStorageCapacity();
+        html += '<section class="card" aria-label="備份匯出"><h2>備份匯出</h2>';
+        html += '<p class="small dim" style="margin:0.25rem 0 0">行程 ' + STOPS.length +
+          " 站 · 記帳 " + store.expenses.length + " 筆 · 清單 " + checklistItemCount() +
+          " 項（照片 " + checklistPhotoCount() + " 張）· 實際時間 " + actualStopCount() +
+          " 站 · 我的照片 " + myPhotoCount(null) + " 張</p>";
+        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;background:var(--warn-bg);border-radius:12px;padding:0.6rem 0.75rem;line-height:1.7">匯出分兩步：先按下面的匯出按鈕產生檔案，再按出現的紅色按鈕存到手機（分享選單選「儲存到檔案」，或在新分頁存檔）。只產生檔案還不算存到手機；若分享選單打不開，畫面會改給新分頁存檔與複製備份文字兩條路。</p>';
+        html += helpDetails("backup-format", "備份內容說明",
+          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含每站判定半徑、實際抵達／離開時間、間歇判定首次發現時間、清單文字與清單照片，以及「我的照片」每張的對應站別與說明）、expenses.csv、itinerary.csv、checklist.csv、photos/ 我的照片與 checklist-photos/ 清單照片。單獨匯出的 JSON（或「複製備份文字」貼到備忘錄）同樣是完整備份，「我的照片」內嵌在檔案裡；照片多時檔案很大，保險副本建議用 ZIP。備份檔與 MVP 版、分享版互通：那兩版的備份也能在這裡還原，這裡匯出的備份也能還原到那兩版。</p>' +
+          '<p>iPhone 請按「分享／儲存備份檔」，在分享選單選「儲存到檔案」，完成後才記錄上次備份。若分享選單打不開，改按紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」（或長按選「下載連結的檔案」），回本頁按「我已確認存好了」才記錄；或按「改用複製備份文字」把完整備份貼到備忘錄，之後用下方「貼上備份文字還原」救回。取消分享不會記錄，備份提醒會保留。</p>');
+        html += '<div class="btnrow">' +
+          '<button type="button" class="btn primary" data-export="zip"' +
+          (ui.exportBusy ? " disabled" : "") + ">" +
+          (ui.exportBusy ? "打包中…" : "匯出完整備份 ZIP") + "</button>" +
+          '<button type="button" class="btn" data-export="json"' +
+          (ui.exportBusy ? " disabled" : "") + ">匯出 JSON</button>" +
+          '<button type="button" class="btn" data-export="copy"' +
+          (ui.exportBusy ? " disabled" : "") + ">複製備份文字</button>" +
+          '<button type="button" class="btn" data-export="combined-csv"' +
+          (ui.exportBusy ? " disabled" : "") + ">合併 CSV</button>" +
+          '<button type="button" class="btn" data-export="expenses-csv"' +
+          (ui.exportBusy ? " disabled" : "") + ">記帳 CSV</button>" +
+          '<button type="button" class="btn" data-export="itinerary-csv"' +
+          (ui.exportBusy ? " disabled" : "") + ">行程 CSV</button>" +
+          '<button type="button" class="btn" data-export="checklist-csv"' +
+          (ui.exportBusy ? " disabled" : "") + ">清單 CSV</button></div>";
+        if (ui.exportBusy)
+          html += '<p class="small" style="margin:0.75rem 0 0;font-weight:700" aria-live="polite">正在產生檔案，請稍候…完成後會出現檔案名稱、大小與「分享／儲存」按鈕。</p>';
+        if (ui.pendingExport && ui.pendingExport.kind !== "video")
+          html += renderPendingExport();
+        html += renderBackupText();
+        if (ui.exportMsg) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.exportMsg) + "</p>";
+        html += "</section>";
+        html += '<section class="card" aria-label="備份還原"><h2>從備份還原</h2>';
+        html += '<p class="small" style="margin:0.25rem 0 0;font-weight:700;color:var(--warn-text);line-height:1.7">直接選之前匯出的完整備份 ZIP（不必解壓）或備份 JSON，MVP 版、分享版的備份也可以匯入。還原會取代目前的記帳、清單與實際時間；完整備份也會還原「我的照片」。</p>';
+        html += helpDetails("restore-how", "還原說明",
+          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與間歇判定首次發現時間；完整 ZIP／JSON 另外還原「我的照片」（含對應站別與說明）。行程內容以目前版本為準。還原只回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。舊版 JSON 不含照片檔案，還原時目前照片保留；備份若匯出時有照片沒包進去，還原時「我的照片」會合併保留、不刪除目前照片。</p>');
+        html += '<div class="btnrow"><label class="btn" for="import-file" style="cursor:pointer">選擇備份檔（ZIP或JSON）</label></div>' +
+          '<input type="file" id="import-file" accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" aria-label="備份檔（ZIP或JSON）" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
+        html += helpDetails("restore-paste", "貼上備份文字還原",
+          '<p>備份是貼在備忘錄裡的文字時用這裡：把整段備份文字複製回來、貼到下方框框，按「讀取貼上的備份」，一樣會先顯示筆數、確認後才覆蓋。</p>' +
+          '<textarea class="input" id="import-paste" rows="5" aria-label="貼上備份文字" ' +
+          'placeholder="長按這裡選「貼上」" style="font-size:0.75rem;line-height:1.5;word-break:break-all">' +
+          esc(ui.importPasteText) + "</textarea>" +
+          '<div class="btnrow"><button type="button" class="btn" data-import-paste="1">讀取貼上的備份</button></div>');
+        if (ui.pendingImport) {
+          var ps = ui.pendingImport.summary;
+          html += '<div class="geo-notice" role="alertdialog" aria-label="確認匯入覆寫">' +
+            "<strong>已讀取" +
+            (ui.pendingImport.sourceApp === "mvp" ? "MVP 版備份"
+              : ui.pendingImport.sourceApp === "share" ? "分享版備份"
+              : ui.pendingImport.sourceKind === "zip" ? "完整備份 ZIP" : "備份 JSON") +
+            (ui.pendingImport.fileName ? "：" + esc(ui.pendingImport.fileName) : "") +
+            (ps.exportedAt ? "（備份時間 " + esc(fmtBackupTime(Date.parse(ps.exportedAt))) + "）" : "") +
+            "</strong><ul style=\"margin:0.5rem 0 0;padding-left:1.25rem\">" +
+            "<li>行程 " + STOPS.length + " 站，實際抵達／離開 " + ps.visits + " 站</li>" +
+            "<li>記帳 " + ps.expenses + " 筆（目前 " + store.expenses.length + " 筆）</li>" +
+            "<li>我的清單 " + ps.wishlist + " 項（清單照片 " + (ps.checklistPhotos || 0) +
+            " 張；目前 " + checklistItemCount() + " 項）</li>" +
+            "<li>" + (ui.pendingImport.photosMode === "keep"
+              ? "我的照片：這份備份不含照片檔案，目前 " + myPhotoCount(null) + " 張保留"
+              : ui.pendingImport.photosMode === "merge"
+                ? "我的照片 " + (ps.myPhotos || 0) + " 張，將與目前 " +
+                  myPhotoCount(null) + " 張合併保留（備份不完整，不刪除目前照片）"
+                : "我的照片 " + (ps.myPhotos || 0) + " 張，將取代目前 " +
+                  myPhotoCount(null) + " 張") + "</li></ul>" +
+            ((ui.pendingImport.warnings || []).length
+              ? '<br><strong>⚠ ' + ui.pendingImport.warnings.map(esc).join('<br>⚠ ') + "</strong>"
+              : "") +
+            (function () {
+              var sd = ui.pendingImport.storeData || {};
+              var texts = (sd.expenses || []).map(function (e) { return e && e.note; });
+              Object.keys(sd.wishlist || {}).forEach(function (k) {
+                (sd.wishlist[k] || []).forEach(function (w) { texts.push(w && w.text); });
+              });
+              (sd.myPhotos || []).forEach(function (p) { texts.push(p && p.caption); });
+              var labels = sensitiveLabelsIn(texts);
+              return labels.length
+                ? '<br><strong>⚠ 備份內容含疑似敏感資料（' + esc(labels.join("、")) +
+                  "），匯入後會存在這支手機；請確認這份備份不要外流。</strong>"
+                : "";
+            })() +
+            '<p style="margin:0.5rem 0 0">確定要以這份備份取代目前資料嗎？備份之後新增的內容不在備份裡，會被取代。</p>' +
+            '<div class="btnrow"><button type="button" class="btn warn-btn" data-import-confirm="1">' +
+            (ui.pendingImport.photosMode === "keep"
+              ? "確定還原（取代目前記帳與清單）"
+              : "確定還原（取代目前記帳、清單與照片）") + "</button>" +
+            '<button type="button" class="btn" data-import-cancel="1">取消</button></div></div>';
+        }
+        if (ui.importMsg) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.importMsg) + "</p>";
+        html += "</section>";
+        if ((store.myPhotos || []).length) {
+          html += '<section class="card" aria-label="逐張下載我的照片"><h2>逐張下載我的照片</h2><ul class="settle-list">';
+          store.myPhotos.forEach(function (p, i) {
+            var stop = stopById(p.stopId);
+            var entry = wishPhotoCache[p.photoId];
+            html += "<li><span>" + esc(stop ? dayLabel(stop.day) + " " + stop.title : "照片") +
+              (p.caption ? " · " + esc(p.caption) : "") + "</span>" +
+              (entry && entry.full
+                ? '<a class="btn" href="' + esc(entry.full) + '" download="okinawa-photo-' +
+                  (i + 1) + '.jpg" aria-label="下載照片：' +
+                  esc((stop && stop.title) || "") + " " + esc(p.caption || "") + '">下載</a>'
+                : '<span class="small dim">載入中</span>') + "</li>";
+          });
+          html += "</ul></section>";
+        }
+        html += "</div>";
+        return html;
+      }
+
+      // ---- 結算 tab (MVP architecture): whole-trip + per-day/category ----
+      // Moved out of 記帳; tapping a day jumps to that day in 記帳.
+      // 結算 — same fields as the MVP SettlementTab.
+      function renderSettle(grandTotal) {
+        function catRows(list) {
+          return CATEGORIES.map(function (c) {
+            var items = list.filter(function (e) { return e.category === c; });
+            return { name: c, items: items,
+              sum: items.reduce(function (a, e) { return a + e.amountJpy; }, 0) };
+          }).filter(function (x) { return x.sum > 0; })
+            .sort(function (a, b) { return b.sum - a.sum; });
+        }
+        function rowsHtml(rows) {
+          var html = '<ul class="settle-list">';
+          rows.forEach(function (r) {
+            html += '<li><span>' + esc(r.name) + '</span><span class="mono">' +
+              jpy(r.sum) + esc(expensesTwdText(r.items)) + "</span></li>";
+          });
+          return html + "</ul>";
+        }
+        var html = '<div class="stack">';
+        html += '<section class="card" aria-label="全程結算"><h2>全程結算</h2>';
+        html += '<p class="amount mono" style="font-family:var(--font-round);font-size:1.9rem;font-weight:900;margin:0.35rem 0 0">' +
+          jpy(grandTotal) + "</p>";
+        html += '<p class="small dim" style="margin:0.25rem 0 0">' +
+          esc(expensesTwdText(store.expenses).trim()) + " · 共 " +
+          store.expenses.length + " 筆 · 我的照片 " + myPhotoCount(null) + " 張</p>";
+        var grandCats = catRows(store.expenses);
+        if (grandCats.length) html += rowsHtml(grandCats);
+        html += "</section>";
+        var daySums = DAYS.map(function (d) {
+          return store.expenses.filter(function (e) { return e.day === d.day; })
+            .reduce(function (a, e) { return a + e.amountJpy; }, 0);
+        });
+        var maxDay = Math.max.apply(null, daySums.concat([1]));
+        DAYS.forEach(function (d, di) {
+          var list = store.expenses.filter(function (e) { return e.day === d.day; });
+          var sum = daySums[di];
+          var delay = (store.delays && store.delays[d.day]) || { offsetMin: 0 };
+          html += '<section class="card" aria-label="' + esc(d.short) + '結算">';
+          html += '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.75rem">' +
+            "<h2>" + esc(d.short) + "（" + esc(d.label) + "）</h2>" +
+            '<p class="mono" style="margin:0;font-weight:800">' + jpy(sum) +
+            esc(expensesTwdText(list)) + "</p></div>";
+          html += '<div class="settle-bar" aria-hidden="true"><span style="display:block;height:100%;width:' +
+            Math.round(sum / maxDay * 100) + '%"></span></div>';
+          html += '<p class="small dim" style="margin:0.5rem 0 0">' + list.length +
+            " 筆記帳 · 我的照片 " + myPhotoCount(d.day) + " 張 · " +
+            (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin + " 分"
+              : delay.offsetMin < 0 ? "提早 " + (-delay.offsetMin) + " 分" : "無延誤") + "</p>";
+          if (!list.length) {
+            html += '<p class="small dim" style="margin:0.5rem 0 0">這天還沒有記帳。</p>';
+          } else {
+            html += rowsHtml(catRows(list));
+            var stopRows = dayStops(d.day).map(function (st) {
+              var items = list.filter(function (e) { return e.stopId === st.id; });
+              return { name: st.title, items: items,
+                sum: items.reduce(function (a, e) { return a + e.amountJpy; }, 0) };
+            }).filter(function (x) { return x.sum > 0; });
+            var unassigned = list.filter(function (e) { return !e.stopId; });
+            if (unassigned.length)
+              stopRows.push({ name: "未指定行程點", items: unassigned,
+                sum: unassigned.reduce(function (a, e) { return a + e.amountJpy; }, 0) });
+            if (stopRows.length)
+              html += '<p class="small dim" style="margin:0.75rem 0 0;font-weight:700">各行程點</p>' +
+                rowsHtml(stopRows);
+          }
+          html += "</section>";
+        });
+        html += "</div>";
+        return html;
+      }
+
+      function renderMoney(stops, dayExpenses, dayTotal, grandTotal) {
+        var rate = currentRate();
+        var html = '<div class="stack">';
+        // Totals
+        var dayPay = paymentTotals(dayExpenses);
+        var grandPay = paymentTotals(store.expenses);
+        html += '<section class="totals" aria-label="花費統計">';
+        html += '<div class="card"><p class="small dim" style="margin:0">本日花費</p>' +
+          '<p class="amount mono">' + jpy(dayTotal) + '</p><p class="small dim" style="margin:0">' +
+          esc(expensesTwdText(dayExpenses)) + "</p>" +
+          '<p class="small dim" style="margin:0">現金 ' + jpy(dayPay["現金"]) + "・刷卡 " + jpy(dayPay["刷卡"]) + "</p></div>";
+        html += '<div class="card"><p class="small dim" style="margin:0">全程花費</p>' +
+          '<p class="amount mono">' + jpy(grandTotal) + '</p><p class="small dim" style="margin:0">' +
+          esc(expensesTwdText(store.expenses)) + "</p>" +
+          '<p class="small dim" style="margin:0">現金 ' + jpy(grandPay["現金"]) + "・刷卡 " + jpy(grandPay["刷卡"]) + "</p></div>";
+        html += "</section>";
+        html += '<div class="btnrow"><button type="button" class="btn" data-goto-tab="settle">看結算（每日／分類）</button>' +
+          '<button type="button" class="btn" data-goto-tab="backup">備份與儲存容量</button></div>';
+
+        // Add / edit expense
+        var editing = ui.editingExpenseId != null;
+        html += '<section class="card' + (editing ? " exp-editing" : "") + '" aria-label="' +
+          (editing ? "編輯記帳" : "新增記帳") + '"><h2>' +
+          (editing ? "編輯這一筆" : "記一筆（" + ui.day.slice(5).replace("-", "/") + "）") + "</h2>";
+        if (editing) html += '<p class="small dim" style="margin:0.25rem 0 0">修改金額、分類、付款方式、行程點或備註；鎖定匯率保留記帳當下的匯率。</p>';
+        html += '<div class="grid2" style="margin-top:0.75rem;grid-template-columns:1.25fr 0.75fr">';
+        // Tax-inclusive/exclusive is a property of the amount itself, so
+        // the toggle sits beside the amount label and is always visible,
+        // whether or not the tax-free panel below is open; the choice is
+        // saved with the expense.
+        html += '<div><div class="amount-label-row"><label for="exp-amount">金額（日圓）</label>' +
+          '<span class="tax-toggle" role="group" aria-label="金額是含稅還是未稅">' +
+          '<button type="button" data-taxfree-mode="incl" aria-pressed="' + (ui.taxFreeMode === "incl") + '">含稅</button>' +
+          '<button type="button" data-taxfree-mode="excl" aria-pressed="' + (ui.taxFreeMode === "excl") + '">未稅</button>' +
+          '</span></div>' +
+          '<input class="input" id="exp-amount" type="number" inputmode="numeric" placeholder="例如 1500" value="' + esc(ui.expAmount) + '"></div>';
+        html += '<label class="field"><span class="amount-label-row">分類</span><select class="input" id="exp-category">';
+        CATEGORIES.forEach(function (c) {
+          html += '<option value="' + esc(c) + '"' + (ui.expCategory === c ? " selected" : "") + ">" + esc(c) + "</option>";
+        });
+        html += "</select></label></div>";
+        var amountNum = Number(ui.expAmount);
+        // Shopping conversion lives here, on the amount being recorded:
+        // typing a yen figure immediately shows its TWD value, so there
+        // is no separate converter input to retype the same number into.
+        html += '<p class="mono" id="exp-amount-result" aria-live="polite" style="font-size:1.25rem;font-weight:700;margin:0.5rem 0 0">' +
+          (amountNum > 0 && rate.rate != null
+            ? jpy(amountNum) + " \u2248 NT$" + Math.round(amountNum * rate.rate).toLocaleString()
+            : '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>') + "</p>";
+        html += '<p class="small dim" style="margin:0.15rem 0 0">依目前匯率 \u00a51 = NT$' + rate.rate.toFixed(4) +
+          (ui.rateRefreshing ? "（匯率更新中…）" : "") +
+          (editing ? "估算；儲存後保留原鎖定匯率" : "，記帳時鎖定此匯率") +
+          '。<span id="exp-tax-label">此金額以「' + taxModeLabel(ui.taxFreeMode) +
+          '」記錄，切換含稅／未稅不會改金額。' +
+          (!ui.taxFreeOpen && ui.taxFreeNotice ? esc(ui.taxFreeNotice) : "") + "</span></p>";
+        // Tax-free check, integrated into this form and sharing the amount
+        // above (same-store same-day total). Collapsed by default so plain
+        // entries stay short; choosing the \u8cfc\u7269 category opens it.
+        html += '<div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:0.75rem">';
+        html += '<button type="button" class="btn" id="taxfree-toggle" aria-expanded="' + ui.taxFreeOpen +
+          '" style="width:100%;text-align:left">免稅試算（未稅滿 \u00a55,000）' +
+          '<span class="small dim" style="float:right">' + (ui.taxFreeOpen ? "收起 \u25b4" : "展開 \u25be") + "</span></button>";
+        if (ui.taxFreeOpen) {
+          html += '<p class="small dim" style="margin:0.5rem 0 0">消費稅 10% 商品：以上方金額為同一家店今天的購物總額試算。金額旁的「含稅／未稅」是這筆金額本身的性質，不開試算也會一併記錄；試算只是幫你確認門檻與實付金額。還沒買也可先輸入試算，不按「記帳」不會存入。</p>';
+          html += '<div id="taxfree-result" aria-live="polite">' +
+            taxFreeResultHtml(amountNum, ui.taxFreeMode, rate.rate) + "</div>";
+          var applyState = taxFreeApplyState(amountNum, ui.taxFreeMode);
+          html += '<button type="button" class="btn primary" id="taxfree-apply" style="margin-top:0.75rem' +
+            (applyState.btn == null ? ";display:none" : "") + '">' +
+            esc(applyState.btn || "") + "</button>";
+          html += '<p id="taxfree-apply-note" aria-live="polite" class="' +
+            (applyState.applied ? "taxfree-applied" : "small dim") +
+            '" style="margin:0.5rem 0 0;line-height:1.6">' + esc(applyState.note) + "</p>";
+          html += helpDetails("taxfree-rules", "免稅規則說明（2026 年 11 月新制）",
+            '<p>規則簡述：同一家免稅店、同一天、未稅合計滿 \u00a55,000 才符合（一般商品與消耗品可合併計算）。2026 年 11 月起改為先付含稅價、出境時經海關確認後退稅：回程在那霸機場<strong>托運行李前</strong>先掃護照辦理，商品要隨身帶著備查，消耗品在出境前不要拆封使用。食品等 8% 稅率商品不在此試算內；實際退稅金額可能被店家／退稅公司收取手續費，以店家公告為準。</p>');
+        }
+        html += "</div>";
+        html += '<label class="field">付款方式<select class="input" id="exp-payment">' +
+          ["現金", "刷卡"].map(function (p) {
+            return '<option value="' + p + '"' + (ui.expPayment === p ? " selected" : "") + ">" + p + "</option>";
+          }).join("") + "</select></label>";
+        html += '<label class="field">在哪個行程點花的（可不選）<select class="input" id="exp-stop">';
+        html += '<option value="">不指定行程點</option>';
+        stops.forEach(function (s) {
+          html += '<option value="' + s.id + '"' + (String(s.id) === ui.expStopId ? " selected" : "") + ">" +
+            fmt(s.startMin) + " " + esc(s.title) + "</option>";
+        });
+        html += "</select></label>";
+        html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐" value="' + esc(ui.expNote) + '"></label>';
+        html += '<p class="small dim" style="margin:0.25rem 0 0">備註請勿寫訂位代號、護照、電話等敏感資料。</p>';
+        if (ui.moneyError) html += '<p class="error">' + esc(ui.moneyError) + "</p>";
+        html += saveStatusHtml();
+        html += '<button type="button" class="btn primary full-btn" id="add-expense">' +
+          (editing ? "儲存修改" : "記帳") + "</button>";
+        if (editing) html += '<button type="button" class="btn full-btn" id="cancel-edit-expense">取消編輯</button>';
+        html += "</section>";
+
+        // Day detail
+        html += '<section aria-label="本日明細"><h2>本日明細</h2>';
+        if (dayExpenses.length === 0) {
+          html += '<p class="dim" style="margin:0.5rem 0 0">今天還沒有記帳，在上方記第一筆。</p>';
+        } else {
+          html += '<ul class="expenses">';
+          dayExpenses.forEach(function (e) {
+            var stop = STOPS.filter(function (s) { return s.id === e.stopId; })[0];
+            html += "<li><div><p class=\"mono\" style=\"margin:0;font-weight:700\">" + jpy(e.amountJpy) +
+              '<span class="small dim" style="font-weight:400">' + esc(expenseTwdText(e)) + "</span></p>" +
+              '<p class="small dim" style="margin:0">' + esc(e.category) + " · " +
+              taxModeLabel(e.taxMode) + " · " +
+              esc(e.payment === "刷卡" ? "刷卡" : "現金") +
+              (e.rateJpyToTwd ? " · 鎖定匯率 " + Number(e.rateJpyToTwd).toFixed(4) : "") +
+              (stop ? " · " + esc(stop.title) : "") + (e.note ? " · " + esc(e.note) : "") + "</p></div>" +
+              '<span style="display:flex;gap:0.35rem;flex-shrink:0">' +
+              '<button type="button" class="btn" data-edit-expense="' + e.id +
+              '" aria-label="編輯記帳 ' + e.amountJpy + ' 日圓" style="padding:0.25rem 0.75rem">編輯</button>' +
+              '<button type="button" class="btn danger" data-del-expense="' + e.id +
+              '" aria-label="刪除記帳 ' + e.amountJpy + ' 日圓" style="padding:0.25rem 0.75rem">刪除</button></span></li>';
+          });
+          html += "</ul>";
+        }
+        var withSpend = stops.filter(function (s) { return stopTotal(s.id) > 0; });
+        if (withSpend.length) {
+          html += '<h3 style="margin-top:1rem">各行程點花費</h3><ul class="per-stop">';
+          withSpend.forEach(function (s) {
+            html += "<li><span>" + esc(s.title) + '</span><span class="mono" style="font-weight:600">' +
+              jpy(stopTotal(s.id)) + esc(expensesTwdText(store.expenses.filter(function (e) { return e.stopId === s.id; }))) + "</span></li>";
+          });
+          html += "</ul>";
+        }
+        html += "</section>";
+
+        // Rate card
+        html += '<section class="card" aria-label="匯率設定"><h2>匯率設定（日圓 → 台幣）</h2>';
+        html += '<p style="margin:0.25rem 0 0"><span class="rate-big mono">¥1 = NT$' + rate.rate.toFixed(4) + "</span>" +
+          '<span class="small dim" style="margin-left:0.5rem">¥10,000 ≈ NT$' + Math.round(10000 * rate.rate).toLocaleString() + "</span></p>";
+        html += '<p class="small dim" style="margin:0.25rem 0 0">';
+        if (rate.source === "manual") html += "手動匯率（" + esc(rate.date || "") + " 設定，優先使用）";
+        else if (rate.source === "erapi") html += "ExchangeRate-API 每日匯率，日期 " + esc(rate.date || "");
+        else if (rate.source === "currencyapi") html += "Currency API 每日匯率，日期 " + esc(rate.date || "");
+        else if (rate.source === "backup") html += "備份匯率，日期 " + esc(rate.date || "");
+        else if (rate.source === "default") html += "內建參考匯率（Frankfurter，日期 " + esc(rate.date || "") + "）";
+        else html += "Frankfurter 每日參考匯率，日期 " + esc(rate.date || "");
+        if (ui.rateRefreshing) html += "・匯率更新中…";
+        html += "</p>";
+        if (ui.rateError)
+          html += '<p class="small" style="margin:0.25rem 0 0;color:var(--warn-text)">' + esc(ui.rateError) + "</p>";
+        // No update button: the rate refreshes automatically whenever
+        // the 記帳 tab is tapped. Only a manual rate needs an action
+        // here, to hand control back to the automatic rate.
+        if (rate.source === "manual")
+          html += '<div class="btnrow"><button type="button" class="btn" id="clear-manual">改用自動匯率</button></div>';
+        html += '<div style="display:flex;align-items:flex-end;gap:0.5rem;margin-top:1rem">' +
+          '<label class="field" style="flex:1;margin-top:0">手動匯率（NT$/¥，離線備用）' +
+          '<input class="input" id="manual-rate" type="number" inputmode="decimal" step="0.0001" placeholder="例如 0.2050" value="' + esc(ui.manualInput) + '"></label>' +
+          '<button type="button" class="btn" id="set-manual">設定</button></div>';
+        html += helpDetails("money-storage", "記帳儲存與匯率說明",
+          '<p>匯率會在每次點「記帳」分頁時自動更新，不需要另外按更新；連不上匯率來源時沿用上次匯率，再點一次「記帳」會自動重試。設定手動匯率後以手動匯率優先，自動更新不會覆蓋，按「改用自動匯率」才恢復自動更新。</p>' +
+          '<p>記帳僅存在這支手機，不會同步；每筆鎖定記帳當下匯率，台幣合計以鎖定匯率計算。換手機或清除瀏覽資料前，請先到「備份」分頁匯出完整備份 ZIP，之後可在同一分頁「從備份還原」救回。</p>');
+        html += "</section>";
+
+        html += "</div>";
+        return html;
+      }
+
+      function copyText(text, done) {
+        function fallback() {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+          var ok = false;
+          try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+          document.body.removeChild(ta);
+          done(ok);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+        } else fallback();
+      }
+
+      function bindEvents(stops) {
+        // ---- v2.0 穿透快取強制更新（保留 localStorage 與 IndexedDB 100% 資料） ----
+        var hardReloadBtn = document.getElementById("force-hard-reload");
+        if (hardReloadBtn) hardReloadBtn.addEventListener("click", function () {
+          hardReloadBtn.disabled = true;
+          hardReloadBtn.textContent = "更新中…";
+          var tasks = [];
+          try {
+            if (window.caches && window.caches.keys) {
+              tasks.push(window.caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+              }).catch(function () {}));
+            }
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              tasks.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }).catch(function () {}));
+            }
+          } catch (e) {}
+          Promise.all(tasks).then(function () {
+            return Promise.all([
+              fetch("./index.html", { cache: "no-store" }).catch(function () {}),
+              fetch("./itinerary.json", { cache: "no-store" }).catch(function () {})
+            ]);
+          }).then(function () {
+            var base = window.location.href.split("?")[0].split("#")[0];
+            window.location.replace(base + "?v=" + Date.now());
+          });
+        });
+
+        app.querySelectorAll("details[data-help-key]").forEach(function (el) {
+          el.addEventListener("toggle", function () {
+            ui.helpOpen[el.getAttribute("data-help-key")] = el.open;
+          });
+        });
+        app.querySelectorAll("[data-sensitive-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", cancelSensitiveWarn);
+        });
+        app.querySelectorAll("[data-sensitive-confirm]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var action = sensitivePendingAction;
+            sensitivePendingAction = null;
+            sensitiveReturnFocus = null;
+            ui.sensitiveWarn = null;
+            if (action) action(); else render();
+          });
+        });
+        app.querySelectorAll("[data-day]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.day = btn.getAttribute("data-day");
+            if (ui.editingExpenseId != null) {
+              ui.editingExpenseId = null; ui.expAmount = ""; ui.expNote = "";
+              clearTaxConversion(); ui.taxFreeMode = "incl";
+            }
+            ui.expStopId = "";
+            ui.mapFailed = false;
+            ui.mapSelectedId = null;
+            ui.openDelaySort = null;
+            ui.openListId = null;
+            ui.editingWish = null;
+            render();
+          });
+        });
+        app.querySelectorAll("[data-tab]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.tab = btn.getAttribute("data-tab");
+            enterTabHooks();
+            // Entering 記帳 auto-refreshes the exchange rate; there is
+            // no separate update button. refreshRate renders itself
+            // when it starts, so only render here if it did not.
+            if (!(ui.tab === "money" && refreshRate(true))) render();
+          });
+        });
+        // Map list rows select the same stop as its pin, so stops hidden
+        // under an overlapping pin are still reachable.
+        app.querySelectorAll("[data-map-row]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var stopId = btn.getAttribute("data-map-row");
+            var plotted = plottedOf(dayMapStops);
+            for (var i = 0; i < plotted.length; i++) {
+              if (plotted[i].stop.id === stopId && dayMapHandle) dayMapHandle.selectPlace(i);
+            }
+            selectMapStop(stopId, { scrollToMap: true });
+          });
+        });
+        var mapDetail = document.getElementById("map-detail");
+        if (mapDetail) {
+          mapDetail.addEventListener("click", function (ev) {
+            var closeBtn = ev.target.closest("[data-map-close]");
+            var copyBtn = ev.target.closest("[data-map-copy]");
+            var stepBtn = ev.target.closest("[data-map-step]");
+            var nearbyBtn = ev.target.closest("[data-map-nearby]");
+            if (closeBtn) {
+              if (dayMapHandle) dayMapHandle.selectPlace(null);
+              selectMapStop(null);
+            } else if (copyBtn) {
+              var code = copyBtn.getAttribute("data-map-copy");
+              copyText(code, function (ok) {
+                ui.copied = ok ? code : null;
+                if (ui.mapSelectedId) selectMapStop(ui.mapSelectedId);
+                if (!ok) {
+                  var note = document.createElement("p");
+                  note.className = "small";
+                  note.setAttribute("role", "alert");
+                  note.textContent = "複製失敗，請長按抄寫 " + code;
+                  mapDetail.appendChild(note);
+                }
+              });
+            } else if (nearbyBtn) {
+              var nearbyId = nearbyBtn.getAttribute("data-map-nearby");
+              var plotted2 = plottedOf(dayMapStops);
+              for (var j = 0; j < plotted2.length; j++) {
+                if (plotted2[j].stop.id === nearbyId && dayMapHandle)
+                  dayMapHandle.selectPlace(j);
+              }
+              selectMapStop(nearbyId);
+            } else if (stepBtn) {
+              var plotted = plottedOf(dayMapStops);
+              if (!plotted.length) return;
+              var idx = -1;
+              plotted.forEach(function (p, i) { if (p.stop.id === ui.mapSelectedId) idx = i; });
+              var next = idx < 0 ? 0
+                : (idx + Number(stepBtn.getAttribute("data-map-step")) + plotted.length) % plotted.length;
+              if (dayMapHandle) dayMapHandle.selectPlace(next);
+              selectMapStop(plotted[next].stop.id);
+            }
+          });
+        }
+        app.querySelectorAll("[data-photo]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var key = btn.getAttribute("data-photo") + (btn.getAttribute("data-small") ? "-s" : "");
+            ui.expandedPhotos[key] = !ui.expandedPhotos[key];
+            render();
+          });
+        });
+        app.querySelectorAll("[data-goto-info]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.tab = "info";
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+        app.querySelectorAll("[data-zoom]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.zoom = { src: btn.getAttribute("data-zoom"), title: btn.getAttribute("data-zoom-title"), big: false };
+            render();
+          });
+        });
+        app.querySelectorAll("[data-zoom-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.zoom) ui.zoom.big = !ui.zoom.big;
+            render();
+          });
+        });
+        app.querySelectorAll("[data-overlay-close]").forEach(function (el) {
+          el.addEventListener("click", function () {
+            ui.zoom = null;
+            ui.phrase = null;
+            render();
+          });
+        });
+        app.querySelectorAll("[data-phrase-jp]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.phrase = { jp: btn.getAttribute("data-phrase-jp"), zh: btn.getAttribute("data-phrase-zh") };
+            render();
+          });
+        });
+        app.querySelectorAll("[data-copy]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var code = btn.getAttribute("data-copy");
+            copyText(code, function (ok) {
+              ui.copied = ok ? code : null;
+              render();
+              if (ok) setTimeout(function () { ui.copied = null; render(); }, 1600);
+            });
+          });
+        });
+
+        // ---- per-stop delay adjustment (quick buttons + scroll wheels) ----
+        function openDelay(stop) {
+          ui.openDelaySort = stop.sort;
+          // Wheel starts at THIS stop's current departure shift, not the
+          // day record's offset (which may be anchored at an earlier stop
+          // and partly absorbed by slack / a fixed stop).
+          ui.wheelMin = Math.max(-60, Math.min(180, Math.round(schedOf(stop).shiftEnd / 5) * 5));
+          var total = ((schedOf(stop).end % 1440) + 1440) % 1440;
+          ui.clockHour = Math.floor(total / 60);
+          ui.clockMin = Math.round((total % 60) / 5) * 5;
+          if (ui.clockMin === 60) { ui.clockMin = 0; ui.clockHour = (ui.clockHour + 1) % 24; }
+        }
+        function applyDelayFrom(sort, offsetMin) {
+          offsetMin = Math.max(-180, Math.min(600, offsetMin));
+          var stop = stops.filter(function (s) { return s.sort === sort; })[0];
+          var record = { fromSort: sort, anchorId: stop ? stop.id : null, offsetMin: offsetMin };
+          if (ui.simEnabled) {
+            ui.simDelays[ui.day] = record;
+          } else {
+            store.delays[ui.day] = record;
+            save();
+          }
+          if (stop && ui.openDelaySort === sort) openDelay(stop);
+          render();
+        }
+        app.querySelectorAll("[data-skip-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var stop = stopById(btn.getAttribute("data-skip-toggle"));
+            if (!stop || stop.anchored) return;
+            var map = ui.simEnabled ? ui.simSkipped : store.skipped;
+            if (map[stop.id]) delete map[stop.id];
+            else {
+              map[stop.id] = true;
+              // Skipping the delay anchor cancels that delay record.
+              var d = delayOf(stop.day);
+              if (d.anchorId === stop.id) {
+                if (ui.simEnabled) delete ui.simDelays[stop.day];
+                else { delete store.delays[stop.day]; }
+              }
+            }
+            if (!ui.simEnabled) save();
+            var y = window.scrollY;
+            render();
+            window.scrollTo(0, y);
+          });
+        });
+        app.querySelectorAll("[data-delay-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var sort = Number(btn.getAttribute("data-delay-toggle"));
+            if (ui.openDelaySort === sort) ui.openDelaySort = null;
+            else {
+              var stop = stops.filter(function (s) { return s.sort === sort; })[0];
+              if (stop) openDelay(stop);
+            }
+            render();
+          });
+        });
+        app.querySelectorAll("[data-delay-quick]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.openDelaySort == null) return;
+            var qStop = stops.filter(function (x) { return x.sort === ui.openDelaySort; })[0];
+            var base = qStop ? schedOf(qStop).shiftEnd : delayOf(ui.day).offsetMin;
+            applyDelayFrom(ui.openDelaySort, base + Number(btn.getAttribute("data-delay-quick")));
+          });
+        });
+        app.querySelectorAll("[data-delay-reset]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.openDelaySort != null) applyDelayFrom(ui.openDelaySort, 0);
+          });
+        });
+        app.querySelectorAll("[data-delay-reset-all]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            applyDelayFrom(delayOf(ui.day).fromSort, 0);
+          });
+        });
+        // ---- automatic geolocation controls ----
+        app.querySelectorAll("[data-geo-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
+            if (store.geoEnabled) {
+              store.geoEnabled = false;
+              ui.geoError = null;
+              geoStopWatch();
+              ui.geoNotice = "自動定位已關閉，已記錄的實際抵達／離開時間保留在各站卡片上。";
+            } else {
+              store.geoEnabled = true;
+              ui.geoError = null;
+              ui.geoNotice = null;
+              geoStartWatch();
+              geoSampleNow("toggle");
+            }
+            save();
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-geo-notice-close]").forEach(function (btn) {
+          btn.addEventListener("click", function () { ui.geoNotice = null; geoRenderKeepScroll(); });
+        });
+        app.querySelectorAll("[data-geo-prompt-apply]").forEach(function (btn) {
+          btn.addEventListener("click", function () { geoApplyPrompt(true); geoRenderKeepScroll(); });
+        });
+        app.querySelectorAll("[data-geo-prompt-dismiss]").forEach(function (btn) {
+          btn.addEventListener("click", function () { geoApplyPrompt(false); geoRenderKeepScroll(); });
+        });
+        app.querySelectorAll("[data-geo-prompt-action]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            geoApplyPrompt(btn.getAttribute("data-geo-prompt-action"));
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-visit-manual]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var stop = geoStopById(btn.getAttribute("data-stop-id"));
+            if (!stop) return;
+            // Not today's stop: first tap asks for confirmation (MVP model).
+            if (!ui.simEnabled && effectiveTodayStr() !== stop.day &&
+                ui.visitConfirmId !== stop.id) {
+              ui.visitConfirmId = stop.id;
+              geoRenderKeepScroll();
+              return;
+            }
+            ui.visitConfirmId = null;
+            geoManualVisit(stop, btn.getAttribute("data-visit-manual"), nowMs());
+            geoRenderKeepScroll();
+            if (ui.pendingEarlyVisit) {
+              var prompt = app.querySelector(".early-visit-prompt");
+              if (prompt) {
+                prompt.scrollIntoView({ block: "center" });
+                var cancel = prompt.querySelector("[data-early-visit-cancel]");
+                if (cancel) cancel.focus();
+              }
+            }
+          });
+        });
+        app.querySelectorAll("[data-visit-confirm-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.visitConfirmId = null;
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-early-visit-confirm]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var p = ui.pendingEarlyVisit;
+            if (!p) return;
+            var stop = geoStopById(p.stopId);
+            if (stop) geoManualVisit(stop, p.action, p.atMs, true);
+            else ui.pendingEarlyVisit = null;
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-early-visit-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var p = ui.pendingEarlyVisit;
+            var stop = p ? geoStopById(p.stopId) : null;
+            ui.pendingEarlyVisit = null;
+            ui.geoNotice = "已取消，未記錄" + (stop ? "「" + stop.title + "」的" +
+              (p.action === "depart" ? "離開" : "抵達") : "") + "。";
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-geo-radius]").forEach(function (sel) {
+          sel.addEventListener("change", function () {
+            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
+            var id = sel.getAttribute("data-geo-radius");
+            var value = Number(sel.value);
+            if (value > 0) store.geoRadius[id] = value;
+            else delete store.geoRadius[id];
+            save();
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-visit-edit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
+            var id = btn.getAttribute("data-visit-edit");
+            var v = geoVisit(id);
+            ui.openVisitEditId = id;
+            ui.visitError = null;
+            ui.visitEdit = {
+              arrived: v && v.arrivedAt ? jstTime(new Date(v.arrivedAt)) : "",
+              departed: v && v.departedAt ? jstTime(new Date(v.departedAt)) : ""
+            };
+            render();
+          });
+        });
+        app.querySelectorAll("[data-visit-clear]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
+            var id = btn.getAttribute("data-visit-clear");
+            delete store.geoVisits[String(id)];
+            store.geoPrompts = store.geoPrompts.filter(function (p) { return p.stopId !== id; });
+            if (store.geoTrack && store.geoTrack.stopId === id) store.geoTrack = null;
+            if (ui.openVisitEditId === id) ui.openVisitEditId = null;
+            save();
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-visit-save]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
+            var id = btn.getAttribute("data-visit-save");
+            var arrivedEl = document.getElementById("visit-arrived");
+            var departedEl = document.getElementById("visit-departed");
+            var err = geoSaveVisitEdit(id,
+              arrivedEl ? arrivedEl.value : ui.visitEdit.arrived,
+              departedEl ? departedEl.value : ui.visitEdit.departed);
+            if (err) {
+              ui.visitError = err;
+              ui.visitEdit = {
+                arrived: arrivedEl ? arrivedEl.value : "",
+                departed: departedEl ? departedEl.value : ""
+              };
+            } else {
+              ui.visitError = null;
+              ui.openVisitEditId = null;
+              ui.geoNotice = "實際抵達／離開時間已修正；如需順延後續行程，請用該站「延誤調整」套用。";
+            }
+            geoRenderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-visit-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.openVisitEditId = null;
+            ui.visitError = null;
+            render();
+          });
+        });
+        // ---- per-stop wishlist （我的清單） ----
+        app.querySelectorAll("[data-list-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-list-toggle");
+            ui.openListId = ui.openListId === id ? null : id;
+            ui.editingWish = null;
+            ui.wishNotice = null;
+            ui.wishError = null;
+            if (ui.openListId != null && !wishPhotoLoadOk) loadWishPhotos();
+            render();
+          });
+        });
+        function wishListFor(stopId) {
+          var key = String(stopId);
+          if (!Array.isArray(store.wishlist[key])) store.wishlist[key] = [];
+          return store.wishlist[key];
+        }
+        function addWish(catKey) {
+          if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+          if (ui.openListId == null || ui.wishPhotoBusy) return;
+          var stopId = ui.openListId;
+          var key = wishKey(stopId, catKey);
+          var text = (ui.wishInputs[key] || "").trim().slice(0, 200);
+          var draft = ui.wishDraftPhotos[key];
+          if (!text && !draft) {
+            ui.wishError = "請輸入文字，或先按「加照片」選一張照片（只放照片也可以）。";
+            render();
+            var el = app.querySelector('[data-wish-input="' + catKey + '"]');
+            if (el) el.focus();
+            return;
+          }
+          // 新增即儲存. With a draft photo, the photo is written to
+          // IndexedDB (and read-back verified) FIRST, then the item
+          // text is saved synchronously. Closing mid-write is safe:
+          // the draft photo itself was already persisted when picked,
+          // so reopening restores it and nothing is lost. On failure
+          // the item is not added and the draft is kept for retry.
+          function finish(photoId) {
+            wishListFor(stopId).push({
+              id: Date.now() + Math.floor(Math.random() * 1000),
+              cat: catKey, text: text, done: false, photoId: photoId || null
+            });
+            var savedOk = save();
+            ui.wishInputs[key] = "";
+            ui.wishDraftPhotos[key] = null;
+            ui.wishDraftPhotoIds[key] = null;
+            ui.wishDraftPersisted[key] = false;
+            saveDrafts();
+            // No draft delete: the item now references the draft
+            // record itself (single copy in IndexedDB).
+            ui.wishError = savedOk ? null
+              : "文字儲存失敗：項目先顯示在畫面上，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+            ui.wishNotice = savedOk
+              ? (photoId ? "已加入清單並儲存（含照片，點照片可放大）。" : "已加入清單並儲存。")
+              : null;
+            render();
+            var next = app.querySelector('[data-wish-input="' + catKey + '"]');
+            if (next && text) next.focus();
+            return savedOk;
+          }
+          guardSensitive(text, function () {
+            if (!draft) { finish(null); return; }
+            var photoId = ui.wishDraftPhotoIds[key] || wishPhotoNewId();
+            if (ui.wishDraftPersisted[key]) {
+              // Already written + read-back verified when picked:
+              // reference it directly, no second copy.
+              finish(photoId);
+              return;
+            }
+            ui.wishPhotoBusy = true;
+            ui.wishNotice = "照片儲存中…";
+            ui.wishError = null;
+            render();
+            wishPhotoPut(photoId, draft, stopId).then(function () {
+              ui.wishPhotoBusy = false;
+              finish(photoId);
+            }).catch(function () {
+              ui.wishPhotoBusy = false;
+              ui.wishNotice = null;
+              ui.wishError = "照片存不進這支手機的大容量區（空間可能不足），項目尚未加入、照片草稿還在。請到「備份」看儲存容量，先匯出完整備份 ZIP或刪掉不需要的照片，再按「新增」。";
+              render();
+            });
+          }, '[data-wish-input="' + catKey + '"]');
+        }
+        app.querySelectorAll("[data-wish-input]").forEach(function (input) {
+          var catKey = input.getAttribute("data-wish-input");
+          var panelStopId = ui.openListId;
+          input.addEventListener("input", function () {
+            ui.wishInputs[wishKey(panelStopId, catKey)] = input.value;
+            saveDrafts();
+          });
+          input.addEventListener("keydown", function (e) {
+            if (e.key === "Enter") { e.preventDefault(); ui.wishInputs[wishKey(panelStopId, catKey)] = input.value; addWish(catKey); }
+          });
+        });
+        app.querySelectorAll("[data-wish-add]").forEach(function (btn) {
+          btn.addEventListener("click", function () { addWish(btn.getAttribute("data-wish-add")); });
+        });
+        app.querySelectorAll("[data-wish-check]").forEach(function (box) {
+          box.addEventListener("change", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var id = Number(box.getAttribute("data-wish-check"));
+            wishItems(ui.openListId).forEach(function (w) { if (w.id === id) w.done = box.checked; });
+            save();
+            render();
+          });
+        });
+        app.querySelectorAll("[data-wish-del]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var id = Number(btn.getAttribute("data-wish-del"));
+            var doomed = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            store.wishlist[String(ui.openListId)] =
+              wishItems(ui.openListId).filter(function (w) { return w.id !== id; });
+            if (ui.editingWish && ui.editingWish.id === id) ui.editingWish = null;
+            save();
+            if (doomed && doomed.photoId) wishPhotoDelete(doomed.photoId);
+            render();
+          });
+        });
+        app.querySelectorAll("[data-wish-edit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var id = Number(btn.getAttribute("data-wish-edit"));
+            var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            if (!item) return;
+            ui.editingWish = { id: id, text: item.text };
+            render();
+            var el = document.getElementById("wish-edit-input");
+            if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} }
+          });
+        });
+        var wishEditInput = document.getElementById("wish-edit-input");
+        if (wishEditInput) {
+          wishEditInput.addEventListener("input", function () {
+            if (ui.editingWish) ui.editingWish.text = wishEditInput.value;
+          });
+          wishEditInput.addEventListener("keydown", function (e) {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              var saveBtn = app.querySelector("[data-wish-save]");
+              if (saveBtn) saveBtn.click();
+            }
+          });
+        }
+        app.querySelectorAll("[data-wish-save]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (!ui.editingWish) return;
+            var text = ui.editingWish.text.trim().slice(0, 200);
+            var id = ui.editingWish.id;
+            var target = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            if (!text && !(target && target.photoId)) {
+              var el = document.getElementById("wish-edit-input");
+              if (el) el.focus();
+              return;
+            }
+            guardSensitive(text, function () {
+              wishItems(ui.openListId).forEach(function (w) { if (w.id === id) w.text = text; });
+              ui.editingWish = null;
+              save();
+              render();
+            }, "#wish-edit-input");
+          });
+        });
+        app.querySelectorAll("[data-wish-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () { ui.editingWish = null; render(); });
+        });
+        app.querySelectorAll("[data-wish-draft-pick]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            ui.wishNotice = null;
+            ui.wishError = null;
+            pickWishPhoto({ type: "draft", cat: btn.getAttribute("data-wish-draft-pick"), stopId: ui.openListId });
+          });
+        });
+        app.querySelectorAll("[data-wish-draft-remove]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var rmKey = wishKey(ui.openListId, btn.getAttribute("data-wish-draft-remove"));
+            ui.wishDraftPhotos[rmKey] = null;
+            var rmId = ui.wishDraftPhotoIds[rmKey];
+            ui.wishDraftPhotoIds[rmKey] = null;
+            ui.wishDraftPersisted[rmKey] = false;
+            if (rmId && !referencedPhotoIds()[rmId]) wishPhotoDelete(rmId);
+            ui.wishNotice = null;
+            render();
+          });
+        });
+        app.querySelectorAll("[data-wish-photo-pick]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            ui.wishNotice = null;
+            ui.wishError = null;
+            pickWishPhoto({ type: "item", stopId: ui.openListId,
+              id: Number(btn.getAttribute("data-wish-photo-pick")) });
+          });
+        });
+        app.querySelectorAll("[data-wish-photo-remove]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            var id = Number(btn.getAttribute("data-wish-photo-remove"));
+            var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            if (!item || !item.photoId) return;
+            var photoId = item.photoId;
+            item.photoId = null;
+            if (!item.text) {
+              store.wishlist[String(ui.openListId)] =
+                wishItems(ui.openListId).filter(function (w) { return w.id !== id; });
+              ui.wishNotice = "照片已移除；這個項目只有照片，所以項目一併刪除了。";
+            } else {
+              ui.wishNotice = "照片已移除，文字項目保留。";
+            }
+            save();
+            wishPhotoDelete(photoId);
+            render();
+          });
+        });
+        app.querySelectorAll("[data-wish-photo-retry]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.wishError = null;
+            loadWishPhotos(true).then(function () { render(); });
+            render();
+          });
+        });
+        app.querySelectorAll("[data-wish-photo-zoom]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = Number(btn.getAttribute("data-wish-photo-zoom"));
+            var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            var photo = item && item.photoId ? wishPhotoCache[item.photoId] : null;
+            if (!photo) return;
+            ui.zoom = { src: photo.full, title: wishItemLabel(item), big: false };
+            render();
+          });
+        });
+        var applyWheelMin = document.getElementById("apply-wheel-min");
+        if (applyWheelMin) applyWheelMin.addEventListener("click", function () {
+          if (ui.openDelaySort != null) applyDelayFrom(ui.openDelaySort, ui.wheelMin);
+        });
+        var applyClock = document.getElementById("apply-clock");
+        if (applyClock) applyClock.addEventListener("click", function () {
+          var stop = stops.filter(function (s) { return s.sort === ui.openDelaySort; })[0];
+          if (stop) applyDelayFrom(stop.sort, clockDiffOf(stop));
+        });
+        // Scroll wheels: update preview in place, never full-render while scrolling.
+        function refreshWheelPreviews() {
+          var stop = stops.filter(function (s) { return s.sort === ui.openDelaySort; })[0];
+          var p1 = document.getElementById("wheel-min-preview");
+          if (p1) p1.textContent = delayText(ui.wheelMin);
+          var b1 = document.getElementById("apply-wheel-min");
+          if (b1) b1.textContent = "套用" + (ui.wheelMin === 0 ? "（準時）" : " " + delayText(ui.wheelMin));
+          var p2 = document.getElementById("clock-preview");
+          if (p2) p2.textContent = fmt(ui.clockHour * 60 + ui.clockMin);
+          var prompt = store.geoPrompts[0];
+          if (prompt && prompt.kind === "departure-confirm") {
+            var pStop = geoStopById(prompt.stopId);
+            var chosen = geoClampMs(geoPromptChosenAt(prompt), prompt.minAt, prompt.maxAt);
+            var pp = document.getElementById("geo-prompt-preview");
+            if (pp) pp.textContent = jstTime(new Date(chosen));
+            var pd = document.getElementById("geo-prompt-diff");
+            if (pd && pStop) pd.textContent =
+              delayText(Math.round((chosen - geoOriginalInstant(pStop, true)) / 60000));
+            var sb = document.getElementById("geo-prompt-shift-btn");
+            if (sb && pStop) {
+              var off = geoPromptOffsetMin(pStop, chosen);
+              sb.textContent = off == null ? "確認離開並順延後續行程"
+                : "確認離開並" + (off > 0 ? "順延" : "提前") + "後續 " + Math.abs(off) + " 分鐘";
+            }
+          }
+          if (stop) {
+            var cd = clockDiffOf(stop);
+            var p3 = document.getElementById("clock-diff-preview");
+            if (p3) p3.textContent = delayText(cd);
+            var b2 = document.getElementById("apply-clock");
+            if (b2) b2.textContent = "套用" + (cd === 0 ? "（準時）" : " " + delayText(cd));
+          }
+        }
+        app.querySelectorAll("[data-wheel]").forEach(function (wheel) {
+          var kind = wheel.getAttribute("data-wheel");
+          var items = wheel.querySelectorAll(".wheel-item");
+          var current = kind === "min" ? ui.wheelMin
+            : kind === "hour" ? ui.clockHour
+            : kind === "prompt-hour" ? ui.geoPromptHour
+            : kind === "prompt-min" ? ui.geoPromptMin
+            : ui.clockMin;
+          var idx = 0;
+          items.forEach(function (it, i) { if (Number(it.getAttribute("data-wheel-value")) === current) idx = i; });
+          wheel.scrollTop = idx * 36;
+          function setFromIndex(i) {
+            i = Math.max(0, Math.min(items.length - 1, i));
+            var v = Number(items[i].getAttribute("data-wheel-value"));
+            if (kind === "min") ui.wheelMin = v;
+            else if (kind === "hour") ui.clockHour = v;
+            else if (kind === "prompt-hour") ui.geoPromptHour = v;
+            else if (kind === "prompt-min") ui.geoPromptMin = v;
+            else ui.clockMin = v;
+            items.forEach(function (it, j) {
+              it.classList.toggle("selected", j === i);
+              it.setAttribute("aria-selected", j === i ? "true" : "false");
+            });
+            refreshWheelPreviews();
+          }
+          wheel.addEventListener("scroll", function () {
+            setFromIndex(Math.round(wheel.scrollTop / 36));
+          }, { passive: true });
+          items.forEach(function (it, i) {
+            it.addEventListener("click", function () {
+              wheel.scrollTo({ top: i * 36, behavior: "smooth" });
+              setFromIndex(i);
+            });
+          });
+          wheel.addEventListener("keydown", function (e) {
+            var cur = Math.round(wheel.scrollTop / 36);
+            if (e.key === "ArrowDown") { e.preventDefault(); wheel.scrollTo({ top: (cur + 1) * 36, behavior: "smooth" }); setFromIndex(cur + 1); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); wheel.scrollTo({ top: (cur - 1) * 36, behavior: "smooth" }); setFromIndex(cur - 1); }
+          });
+        });
+
+        // ---- now / review / settlement / export ----
+        app.querySelectorAll("[data-goto-plan]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.day = btn.getAttribute("data-goto-plan");
+            ui.tab = "plan"; ui.openDelaySort = null; ui.openListId = null; ui.editingWish = null; ui.mapFailed = false;
+            render(); window.scrollTo(0, 0);
+          });
+        });
+        app.querySelectorAll("[data-now-delay]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var stop = stopById(btn.getAttribute("data-now-delay"));
+            if (!stop) return;
+            ui.day = stop.day;
+            ui.tab = "plan";
+            ui.openDelaySort = stop.sort;
+            ui.openListId = null;
+            render();
+            var panel = app.querySelector(".delay-panel");
+            if (panel) panel.scrollIntoView({ block: "center" });
+          });
+        });
+        app.querySelectorAll("[data-goto-tab]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.tab = btn.getAttribute("data-goto-tab");
+            enterTabHooks();
+            if (!(ui.tab === "money" && refreshRate(true))) render();
+            window.scrollTo(0, 0);
+          });
+        });
+        app.querySelectorAll("[data-review-mode]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.reviewMode = btn.getAttribute("data-review-mode");
+            ui.reviewIndex = 0;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-review-day]").forEach(function (sel) {
+          sel.addEventListener("change", function () {
+            ui.reviewDay = sel.value;
+            ui.reviewIndex = 0;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-review-seconds]").forEach(function (sel) {
+          sel.addEventListener("change", function () {
+            ui.reviewSeconds = Number(sel.value) || 3;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-review-step]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var slides = buildSlides();
+            if (!slides.length) return;
+            var delta = Number(btn.getAttribute("data-review-step")) || 1;
+            ui.reviewIndex = ((ui.reviewIndex + delta) % slides.length + slides.length) % slides.length;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-review-play]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.reviewPlaying = !ui.reviewPlaying;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-review-fullscreen]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var el = document.getElementById("review-player");
+            if (el && el.requestFullscreen) {
+              var p = el.requestFullscreen();
+              if (p && p.catch) p.catch(function () {
+                ui.videoError = "此裝置／瀏覽器不允許全螢幕，請直接在頁面內播放。";
+                renderKeepScroll();
+              });
+            } else {
+              ui.videoError = "此裝置／瀏覽器不支援全螢幕播放，請直接在頁面內播放。";
+              renderKeepScroll();
+            }
+          });
+        });
+        app.querySelectorAll("[data-video-export]").forEach(function (btn) {
+          btn.addEventListener("click", function () { exportReviewVideo(); });
+        });
+        app.querySelectorAll("[data-video-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () { videoCancel = true; });
+        });
+        app.querySelectorAll("[data-funpass-search]").forEach(function (input) {
+          input.addEventListener("input", function () {
+            ui.funpassQuery = input.value;
+            if (input.value.trim()) {
+              ui.helpOpen["funpass-tickets"] = true;
+              ui.helpOpen["funpass-food"] = true;
+              ui.helpOpen["funpass-shop"] = true;
+            }
+            var pos = input.selectionStart;
+            renderKeepScroll();
+            var again = app.querySelector("[data-funpass-search]");
+            if (again) {
+              again.focus();
+              try { again.setSelectionRange(pos, pos); } catch (e) {}
+            }
+          });
+        });
+        // ---- 我的照片 ----
+        app.querySelectorAll("[data-myphoto-camera]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            pickMyPhotos(btn.getAttribute("data-myphoto-camera"), true);
+          });
+        });
+        app.querySelectorAll("[data-myphoto-album]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            pickMyPhotos(btn.getAttribute("data-myphoto-album"), false);
+          });
+        });
+        app.querySelectorAll("[data-myphoto-caption]").forEach(function (input) {
+          input.addEventListener("input", function () {
+            ui.myPhotoCaptions[input.getAttribute("data-myphoto-caption")] = input.value;
+          });
+        });
+        app.querySelectorAll("[data-myphoto-expand]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-myphoto-expand");
+            ui.myPhotoExpanded = ui.myPhotoExpanded === id ? null : id;
+            ui.myPhotoConfirmDelete = null;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-myphoto-delete-ask]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.myPhotoConfirmDelete = btn.getAttribute("data-myphoto-delete-ask");
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-myphoto-delete-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.myPhotoConfirmDelete = null;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-myphoto-delete]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            deleteMyPhoto(btn.getAttribute("data-stop-id"),
+              btn.getAttribute("data-myphoto-delete"));
+          });
+        });
+        // ---- simulation / test mode ----
+        function simSetFromInput() {
+          var el = document.getElementById("sim-datetime");
+          var val = el ? el.value : ui.simInput;
+          if (!val) return false;
+          var ms = Date.parse(val + ":00+09:00");
+          if (!isFinite(ms)) ms = Date.parse(val + "+09:00");
+          if (!isFinite(ms)) return false;
+          ui.simInput = val;
+          ui.simAtMs = ms;
+          return true;
+        }
+        var simInputEl = document.getElementById("sim-datetime");
+        if (simInputEl) simInputEl.addEventListener("input", function () { ui.simInput = simInputEl.value; });
+        app.querySelectorAll("[data-sim-preset]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.simInput = btn.getAttribute("data-sim-preset");
+            var el = document.getElementById("sim-datetime");
+            if (el) el.value = ui.simInput;
+            ui.simNotice = "已選預設模擬時間，按「啟用模擬」開始演練。";
+            render();
+          });
+        });
+        app.querySelectorAll("[data-sim-start]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (!simSetFromInput()) {
+              ui.simNotice = "請先選一個假想的日本日期時間。";
+              render();
+              return;
+            }
+            ui.simEnabled = true;
+            geoStopWatch();
+            ui.helpOpen["sim-section"] = true;
+            ui.simStartedAtReal = Date.now();
+            ui.simVisits = {};
+        ui.pendingEarlyVisit = null;
+            ui.simDelays = {};
+            ui.simSkipped = {};
+            ui.geoNotice = null;
+            var simDay = effectiveTodayStr();
+            if (DAYS.some(function (d) { return d.day === simDay; })) ui.day = simDay;
+            ui.tab = "now";
+            ui.simNotice = null;
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+        app.querySelectorAll("[data-sim-exit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.simEnabled = false;
+            ui.simStartedAtReal = null;
+            ui.simVisits = {};
+        ui.pendingEarlyVisit = null;
+            ui.simDelays = {};
+            ui.simSkipped = {};
+            ui.geoNotice = null;
+            ui.moneyError = null; ui.wishError = null;
+            ui.exportMsg = null; ui.importMsg = null;
+            if (store.geoEnabled) { geoStartWatch(); geoSampleNow("foreground"); }
+            ui.simNotice = "模擬結束，已回到真實時間；模擬記錄已清除，真實資料未受影響。";
+            render();
+          });
+        });
+        app.querySelectorAll("[data-sim-clear]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.simStartedAtReal = Date.now(); // clock back to the chosen sim time
+            ui.simVisits = {};
+        ui.pendingEarlyVisit = null;
+            ui.simDelays = {};
+            ui.simSkipped = {};
+            ui.geoNotice = null;
+            ui.simNotice = "模擬記錄已清除，模擬時間已回到設定時刻，可重新演練。";
+            render();
+          });
+        });
+        // ---- one-tap reset ----
+        app.querySelectorAll("[data-reset-trip]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.resetConfirmTrip = true;
+            ui.resetConfirmFull = false;
+            ui.resetStep = 1;
+            ui.resetNotice = null;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-reset-all]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.resetConfirmFull = true;
+            ui.resetConfirmTrip = false;
+            ui.resetStep = 1;
+            ui.resetNotice = null;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-reset-next]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.resetStep = 2;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-reset-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.resetConfirmTrip = false;
+            ui.resetConfirmFull = false;
+            ui.resetStep = 1;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-reset-confirm]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.resetConfirmFull) resetEverything();
+            else resetTripRecords();
+            ui.resetStep = 1;
+          });
+        });
+        app.querySelectorAll("[data-reset-undo]").forEach(function (btn) {
+          btn.addEventListener("click", function () { undoResetTripRecords(); });
+        });
+        app.querySelectorAll("[data-export]").forEach(function (btn) {
+          btn.addEventListener("click", function () { doExport(btn.getAttribute("data-export")); });
+        });
+        app.querySelectorAll("[data-export-share]").forEach(function (btn) {
+          btn.addEventListener("click", sharePendingExport);
+        });
+        app.querySelectorAll("[data-export-download]").forEach(function (link) {
+          link.addEventListener("click", downloadPendingExportClicked);
+        });
+        app.querySelectorAll("[data-export-open]").forEach(function (link) {
+          link.addEventListener("click", openPendingExportClicked);
+        });
+        app.querySelectorAll("[data-export-confirm-saved]").forEach(function (btn) {
+          btn.addEventListener("click", confirmPendingExportSaved);
+        });
+        app.querySelectorAll("[data-export-close]").forEach(function (btn) {
+          btn.addEventListener("click", closePendingExport);
+        });
+        app.querySelectorAll("[data-export-text]").forEach(function (btn) {
+          btn.addEventListener("click", function () { doExport("text"); });
+        });
+        app.querySelectorAll("[data-backup-text-copy]").forEach(function (btn) {
+          btn.addEventListener("click", copyBackupText);
+        });
+        app.querySelectorAll("[data-backup-text-confirm]").forEach(function (btn) {
+          btn.addEventListener("click", confirmBackupTextSaved);
+        });
+        app.querySelectorAll("[data-backup-text-close]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.backupText = null;
+            ui.exportMsg = "備份文字已關閉、尚未確認貼上保存，上次備份時間未更新。需要時再按「複製備份文字」產生。";
+            render();
+          });
+        });
+        app.querySelectorAll("[data-backup-reminder-dismiss]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.backupReminderDismissed = true;
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-storage-refresh]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.storageMsg = "正在重新計算容量…";
+            render();
+            storageEstimate.at = 0;
+            refreshStorageEstimate(false).then(function () {
+              ui.storageMsg = storageEstimate.error
+                ? "這個瀏覽器不提供總容量查詢，已更新本程式自己的用量計算。"
+                : "容量已更新：" + fmtDateTime(Date.now()) + "。";
+              render();
+            });
+            if (!wishPhotoLoadOk) loadWishPhotos(true);
+          });
+        });
+
+        // Money tab (rate refreshes automatically on entering the tab)
+        var clearManual = document.getElementById("clear-manual");
+        if (clearManual) clearManual.addEventListener("click", function () {
+          if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
+          store.manualRate = null;
+          save();
+          render();
+          refreshRate();
+        });
+        // Tax-free panel inside the entry form, sharing the amount field.
+        // Local DOM updates only, so typing never loses focus.
+        function refreshTaxFree() {
+          var n = Number(ui.expAmount);
+          var out = document.getElementById("taxfree-result");
+          if (out) out.innerHTML = taxFreeResultHtml(n, ui.taxFreeMode, currentRate().rate);
+          app.querySelectorAll("[data-taxfree-mode]").forEach(function (b) {
+            var on = b.getAttribute("data-taxfree-mode") === ui.taxFreeMode;
+            b.setAttribute("aria-pressed", String(on));
+          });
+          var taxLabel = document.getElementById("exp-tax-label");
+          if (taxLabel) taxLabel.textContent = "此金額以「" + taxModeLabel(ui.taxFreeMode) +
+            "」記錄，切換含稅／未稅不會改金額。" +
+            (!ui.taxFreeOpen && ui.taxFreeNotice ? ui.taxFreeNotice : "");
+          var applyState = taxFreeApplyState(n, ui.taxFreeMode);
+          var applyBtn = document.getElementById("taxfree-apply");
+          if (applyBtn) {
+            applyBtn.style.display = applyState.btn == null ? "none" : "";
+            applyBtn.textContent = applyState.btn || "";
+          }
+          var applyNote = document.getElementById("taxfree-apply-note");
+          if (applyNote) {
+            applyNote.className = applyState.applied ? "taxfree-applied" : "small dim";
+            applyNote.textContent = applyState.note;
+          }
+        }
+        var taxFreeToggle = document.getElementById("taxfree-toggle");
+        if (taxFreeToggle) taxFreeToggle.addEventListener("click", function () {
+          ui.taxFreeOpen = !ui.taxFreeOpen;
+          renderKeepScroll();
+        });
+        app.querySelectorAll("[data-taxfree-mode]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var targetMode = btn.getAttribute("data-taxfree-mode") === "excl" ? "excl" : "incl";
+            if (targetMode === ui.taxFreeMode) return;
+            var conv = ui.taxConversion;
+            if (conv && taxConversionActive(Number(ui.expAmount), ui.taxFreeMode) &&
+                targetMode === conv.fromMode) {
+              // The field holds a converted figure: switching back undoes
+              // the conversion and restores the original amount, instead
+              // of relabelling the converted figure (which would let the
+              // apply button compound the tax a second time).
+              ui.expAmount = String(conv.fromAmount);
+              ui.taxFreeMode = conv.fromMode;
+              ui.taxConversion = null;
+              ui.taxFreeNotice = "\u2713 已還原為原金額：" + taxModeLabel(conv.fromMode) +
+                " " + jpy(Math.round(conv.fromAmount)) + "（不會重複加稅／扣稅）。";
+              var amtEl = document.getElementById("exp-amount");
+              if (amtEl) amtEl.value = ui.expAmount;
+            } else {
+              // Relabelling a typed amount: the number itself is what the
+              // receipt says, only its tax basis changes. The label is
+              // independent of the tax-free panel, so this never opens it.
+              ui.taxFreeMode = targetMode;
+              clearTaxConversion();
+            }
+            refreshExpConversion();
+            refreshTaxFree();
+          });
+        });
+        var taxFreeApply = document.getElementById("taxfree-apply");
+        if (taxFreeApply) taxFreeApply.addEventListener("click", function () {
+          var conv = taxFreeApplyAmount(Number(ui.expAmount), ui.taxFreeMode);
+          if (conv == null) return;
+          // Remember the original figure so toggling back restores it
+          // exactly (see the toggle handler). The note under the result
+          // says what happened: the amount field may be scrolled out of
+          // view, and recording still needs the 記帳 button below.
+          ui.taxConversion = {
+            fromAmount: Number(ui.expAmount), fromMode: ui.taxFreeMode,
+            toAmount: conv.amount, toMode: conv.mode
+          };
+          ui.taxFreeNotice = null;
+          ui.expAmount = String(conv.amount);
+          ui.taxFreeMode = conv.mode;
+          var amtEl = document.getElementById("exp-amount");
+          if (amtEl) amtEl.value = ui.expAmount;
+          refreshExpConversion();
+          refreshTaxFree();
+        });
+        var manual = document.getElementById("manual-rate");
+        if (manual) manual.addEventListener("input", function () { ui.manualInput = manual.value; });
+        var setManual = document.getElementById("set-manual");
+        if (setManual) setManual.addEventListener("click", function () {
+          if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
+          var r = Number(ui.manualInput);
+          if (r > 0 && r <= 10) {
+            store.manualRate = { rate: r, date: new Date().toISOString().slice(0, 10) };
+            ui.manualInput = "";
+            ui.moneyError = null;
+            ui.rateError = null;
+            save();
+          } else {
+            ui.moneyError = "請填正確的手動匯率";
+          }
+          render();
+        });
+        function refreshExpConversion() {
+          var out = document.getElementById("exp-amount-result");
+          var n = Number(ui.expAmount);
+          var r = currentRate().rate;
+          if (!out) return;
+          if (n > 0 && r != null) out.textContent = jpy(n) + " \u2248 NT$" + Math.round(n * r).toLocaleString();
+          else out.innerHTML = '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>';
+        }
+        var expAmount = document.getElementById("exp-amount");
+        if (expAmount) expAmount.addEventListener("input", function () {
+          ui.expAmount = expAmount.value;
+          saveDrafts();
+          // A hand-edited figure is a new typed amount; any earlier
+          // conversion no longer describes it.
+          clearTaxConversion();
+          refreshExpConversion();
+          if (ui.taxFreeOpen) refreshTaxFree();
+        });
+        var expPayment = document.getElementById("exp-payment");
+        if (expPayment) expPayment.addEventListener("change", function () { ui.expPayment = expPayment.value; saveDrafts(); });
+        var expCategory = document.getElementById("exp-category");
+        if (expCategory) expCategory.addEventListener("change", function () {
+          ui.expCategory = expCategory.value;
+          saveDrafts();
+          if (ui.expCategory === "購物" && !ui.taxFreeOpen) {
+            ui.taxFreeOpen = true;
+            renderKeepScroll();
+          }
+        });
+        var expStop = document.getElementById("exp-stop");
+        if (expStop) expStop.addEventListener("change", function () { ui.expStopId = expStop.value; saveDrafts(); });
+        var expNote = document.getElementById("exp-note");
+        if (expNote) expNote.addEventListener("input", function () { ui.expNote = expNote.value; saveDrafts(); });
+        var addBtn = document.getElementById("add-expense");
+        if (addBtn) addBtn.addEventListener("click", function () {
+          if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
+          var amount = Number(ui.expAmount);
+          if (!Number.isInteger(amount) || amount <= 0 || amount > 10000000) {
+            ui.moneyError = "請填正確的日圓金額（正整數）";
+            render();
+            return;
+          }
+          guardSensitive(ui.expNote.trim(), function () {
+          if (ui.editingExpenseId != null) {
+            var target = store.expenses.filter(function (e) { return e.id === ui.editingExpenseId; })[0];
+            if (target) {
+              target.amountJpy = amount;
+              target.category = ui.expCategory;
+              target.payment = ui.expPayment === "刷卡" ? "刷卡" : "現金";
+              target.taxMode = ui.taxFreeMode;
+              target.stopId = ui.expStopId || null;
+              target.note = ui.expNote.trim();
+              if (!target.rateJpyToTwd) target.rateJpyToTwd = currentRate().rate;
+            }
+            ui.editingExpenseId = null;
+          } else {
+            store.expenses.push({
+              id: Date.now() + Math.floor(Math.random() * 1000),
+              day: ui.day,
+              stopId: ui.expStopId || null,
+              amountJpy: amount,
+              category: ui.expCategory,
+              payment: ui.expPayment === "刷卡" ? "刷卡" : "現金",
+              taxMode: ui.taxFreeMode,
+              rateJpyToTwd: currentRate().rate,
+              note: ui.expNote.trim()
+            });
+          }
+          var savedAmount = ui.expAmount, savedNote = ui.expNote;
+          ui.expAmount = "";
+          ui.expNote = "";
+          ui.moneyError = null;
+          clearTaxConversion();
+          ui.taxFreeMode = "incl";
+          if (!save()) {
+            // Keep the typed values so nothing is silently lost.
+            ui.expAmount = savedAmount;
+            ui.expNote = savedNote;
+            ui.moneyError = "儲存失敗：這筆先顯示在明細中，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+          }
+          saveDrafts();
+          render();
+          }, "#exp-note");
+        });
+        var cancelEditBtn = document.getElementById("cancel-edit-expense");
+        if (cancelEditBtn) cancelEditBtn.addEventListener("click", function () {
+          ui.editingExpenseId = null;
+          ui.expAmount = "";
+          ui.expNote = "";
+          ui.moneyError = null;
+          clearTaxConversion();
+          ui.taxFreeMode = "incl";
+          saveDrafts();
+          render();
+        });
+        app.querySelectorAll("[data-edit-expense]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
+            var id = Number(btn.getAttribute("data-edit-expense"));
+            var e = store.expenses.filter(function (x) { return x.id === id; })[0];
+            if (!e) return;
+            ui.editingExpenseId = id;
+            ui.expAmount = String(e.amountJpy);
+            ui.expCategory = e.category;
+            ui.expPayment = e.payment === "刷卡" ? "刷卡" : "現金";
+            ui.expStopId = e.stopId || "";
+            ui.expNote = e.note || "";
+            ui.taxFreeOpen = e.category === "購物";
+            ui.taxFreeMode = e.taxMode === "excl" ? "excl" : "incl";
+            clearTaxConversion();
+            ui.moneyError = null;
+            saveDrafts();
+            render();
+            var el = document.getElementById("exp-amount");
+            if (el) el.focus();
+          });
+        });
+        app.querySelectorAll("[data-del-expense]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
+            var id = Number(btn.getAttribute("data-del-expense"));
+            store.expenses = store.expenses.filter(function (e) { return e.id !== id; });
+            if (ui.editingExpenseId === id) ui.editingExpenseId = null;
+            save();
+            render();
+          });
+        });
+        // ---- backup import ----
+        var importFile = document.getElementById("import-file");
+        if (importFile) importFile.addEventListener("change", function () {
+          if (ui.simEnabled) { ui.importMsg = SIM_BLOCK_MSG; ui.pendingImport = null; render(); return; }
+          var file = importFile.files && importFile.files[0];
+          importFile.value = "";
+          if (!file) return;
+          if (file.size > 256 * 1024 * 1024) {
+            ui.importMsg = "備份檔太大了（超過 256MB），無法匯入。";
+            ui.pendingImport = null;
+            render();
+            return;
+          }
+          ui.importMsg = "正在讀取備份…";
+          render();
+          parseImportFile(file).then(function (parsed) {
+            ui.pendingImport = parsed;
+            ui.importMsg = null;
+            render();
+          }).catch(function (e) {
+            ui.pendingImport = null;
+            ui.importMsg = (e && e.message) ? e.message : "備份讀取失敗，請重新選擇。";
+            render();
+          });
+        });
+        var importPaste = document.getElementById("import-paste");
+        if (importPaste) importPaste.addEventListener("input", function () {
+          ui.importPasteText = importPaste.value;
+        });
+        app.querySelectorAll("[data-import-paste]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.importMsg = SIM_BLOCK_MSG; ui.pendingImport = null; render(); return; }
+            var text = (ui.importPasteText || "").trim();
+            if (!text) {
+              ui.importMsg = "還沒貼上備份文字：先把備忘錄裡整段備份文字複製回來，貼到上方框框再按這顆。";
+              render();
+              return;
+            }
+            try {
+              var parsed = parseImportPayload(text, null);
+              parsed.sourceKind = "json";
+              parsed.fileName = "貼上的備份文字";
+              parsed.warnings = [];
+              if (parsed.summary.missingPhotos > 0)
+                parsed.warnings.push("這段備份文字有 " + parsed.summary.missingPhotos +
+                  " 張清單照片只有記錄、沒有照片檔案本身；要還原照片請改選完整備份 ZIP。");
+              ui.pendingImport = parsed;
+              ui.importPasteText = "";
+              ui.importMsg = null;
+            } catch (e) {
+              ui.pendingImport = null;
+              ui.importMsg = (e && e.message) ? e.message : "備份文字讀取失敗，請確認整段都有複製到。";
+            }
+            render();
+          });
+        });
+        app.querySelectorAll("[data-import-confirm]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.importMsg = SIM_BLOCK_MSG; render(); return; }
+            if (!ui.pendingImport) return;
+            var parsed = ui.pendingImport;
+            ui.importMsg = "匯入中…";
+            render();
+            applyImport(parsed).catch(function () {
+              ui.importMsg = "匯入時發生錯誤，資料可能未完整還原；請重新匯入一次。";
+              render();
+            });
+          });
+        });
+        app.querySelectorAll("[data-import-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.pendingImport = null;
+            ui.importMsg = "已取消匯入，目前資料未變更。";
+            render();
+          });
+        });
+      }
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && ui.sensitiveWarn) { cancelSensitiveWarn(); return; }
+        if (e.key === "Escape" && (ui.zoom || ui.phrase)) {
+          ui.zoom = null;
+          ui.phrase = null;
+          render();
+        }
+      });
+      // Service Worker (GitHub Pages): sw.js sits next to index.html
+      // in the repo root, so its scope covers the whole page and
+      // offline opening is real. The assets/ copy is only a fallback
+      // for previews where the root file is not served.
+      if ("serviceWorker" in navigator) {
+        try {
+          navigator.serviceWorker.register("./sw.js").catch(function () {});
+        } catch (e) {}
+      }
+      // Auto-Sync Real Date (承襲比價系統 v1.5 跨夜自動對齊機制)
+      function syncRealDate() {
+        var freshToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+        if (freshToday !== todayStr) {
+          var prevToday = todayStr;
+          todayStr = freshToday;
+          if (!ui.simEnabled && ui.day === prevToday && DAYS.some(function (d) { return d.day === freshToday; })) {
+            ui.day = freshToday;
+          }
+          renderKeepScroll();
+        }
+      }
+      setInterval(function () {
+        var ae = document.activeElement;
+        if (ui.tab === "map") return; // never rebuild the map under the user; sim clock ticks here
+        if (document.visibilityState && document.visibilityState !== "visible") return;
+        if (ui.sensitiveWarn || ui.zoom || ui.phrase || ui.openDelaySort != null || ui.openListId != null ||
+            ui.openVisitEditId != null || ui.pendingImport || ui.backupText || ui.resetConfirmFull || ui.resetConfirmTrip ||
+            store.geoPrompts.some(function (p) { return p.kind === "departure-confirm"; })) return;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
+        var y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+      }, 30000);
+      // Geolocation dwell/exit timers also advance while standing still
+      // (watchPosition may not fire without movement), using the last fix
+      // only while it is still fresh.
+      setInterval(function () {
+        if (!store.geoEnabled || !ui.geoLastFix || !store.geoTrack) return;
+        var now = Date.now();
+        if (now - ui.geoLastFix.at > 180000) return;
+        if (store.geoTrack.phase === "candidate" &&
+            now - store.geoTrack.enteredAt >= GEO_DWELL_MS)
+          geoProcessFix({ lat: ui.geoLastFix.lat, lng: ui.geoLastFix.lng, acc: ui.geoLastFix.acc, speed: 0, at: now }, { sample: "timer" });
+        else if (store.geoTrack.phase === "exiting" &&
+            now - store.geoTrack.exitSince >= GEO_EXIT_MS)
+          geoProcessFix({ lat: ui.geoLastFix.lat, lng: ui.geoLastFix.lng, acc: ui.geoLastFix.acc, speed: 0, at: now }, { sample: "timer" });
+        else geoUpdateStatusDom();
+      }, 15000);
+      // Flush on hide/close: mutations already save synchronously, so
+      // this only retries a previously failed save + drafts. It must
+      // NOT blindly rewrite the store, or a stale tab could overwrite
+      // newer data saved by another tab.
+      function flushOnHide() {
+        if (saveState.failed) save();
+        if (draftSaveFailed) saveDrafts();
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState !== "visible") { flushOnHide(); return; }
+        syncRealDate();
+        // Back in the foreground after lock-screen / app switch: take one
+        // fresh intermittent sample immediately so arrival/departure can
+        // catch up even if the user closes the app again right away.
+        if (!wishPhotoLoadOk) loadWishPhotos();
+        if (!store.geoEnabled) return;
+        geoStartWatch();
+        geoSampleNow("foreground");
+      });
+      window.addEventListener("pagehide", flushOnHide);
+      // Another tab/window saved newer data: adopt it instead of letting
+      // this stale copy overwrite it on the next mutation.
+      window.addEventListener("storage", function (e) {
+        if (!e || e.key !== LS_KEY || !e.newValue) return;
+        try {
+          var incoming = JSON.parse(e.newValue);
+          if (!incoming || typeof incoming !== "object") return;
+          if (JSON.stringify(incoming) === JSON.stringify(store)) return;
+          if (typeof incoming._rev === "number" &&
+              typeof store._rev === "number" && incoming._rev <= store._rev)
+            return; // stale tab: never roll back newer data
+          migrateStoreData(incoming);
+          sanitizeStoreData(incoming);
+          delete incoming._migrated;
+          var fresh = {
+            schemaVersion: 2, _rev: 0, _savedAt: 0,
+            delays: {}, expenses: [], rate: null, manualRate: null,
+            wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
+            geoPrompts: [], geoRadius: {}, skipped: {}, myPhotos: []
+          };
+          store = Object.assign(fresh, incoming);
+          saveState.failed = false;
+          saveState.at = Date.now();
+          storageOk = true;
+          loadWishPhotos(true);
+          var y = window.scrollY;
+          render();
+          window.scrollTo(0, y);
+        } catch (err) {}
+      });
+      window.addEventListener("focus", syncRealDate);
+      window.addEventListener("pageshow", function () {
+        syncRealDate();
+        if (!wishPhotoLoadOk) loadWishPhotos();
+        if (!store.geoEnabled) return;
+        geoStartWatch();
+        geoSampleNow("open");
+      });
+      maybeRefreshOnOpen();
+      render();
+      requestPersistentStorage();
+      refreshStorageEstimate(false);
+      loadWishPhotos();
+      if (store.geoEnabled) {
+        geoStartWatch();
+        geoSampleNow("open");
+      }
+      }

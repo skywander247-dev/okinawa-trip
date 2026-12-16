@@ -1,0 +1,124 @@
+// Okinawa Trip Assistant v2.0 — OpenStreetMap Interactive Map Adapter (Leaflet)
+// Replaces Meta/fbcdn HatchMaps with standard open-source Leaflet + OSM tiles,
+// so GitHub Pages deployments never hit Referer/CORS blocks and stay lightweight.
+(function (global) {
+  "use strict";
+
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function mountDayMap(container, opts, onUnavailable) {
+    if (!container || typeof global.L === "undefined") {
+      if (onUnavailable) onUnavailable();
+      return null;
+    }
+    var L = global.L;
+    var places = opts.places || [];
+    var selectedIdx = null;
+    var map;
+    try {
+      map = L.map(container, {
+        zoomControl: true,
+        attributionControl: true,
+        tap: false
+      });
+    } catch (e) {
+      if (onUnavailable) onUnavailable();
+      return null;
+    }
+
+    var tileErrors = 0;
+    var tileLoaded = false;
+    var tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors"
+    });
+    tiles.on("tileload", function () { tileLoaded = true; });
+    tiles.on("tileerror", function () {
+      tileErrors++;
+      if (!tileLoaded && tileErrors >= 6 && onUnavailable) {
+        try { map.remove(); } catch (e) {}
+        onUnavailable();
+      }
+    });
+    tiles.addTo(map);
+
+    var coords = places.map(function (p) { return [p.lat, p.lng]; });
+    if (coords.length > 1) {
+      L.polyline(coords, {
+        color: "#1450d8",
+        weight: 4,
+        opacity: 0.75,
+        dashArray: "8, 8"
+      }).addTo(map);
+    }
+
+    function makeIcon(place, idx, selected) {
+      var html = '<div class="pin' + (selected ? " pin--on" : "") +
+        '" data-map-pin="' + idx + '" role="button" tabindex="0" aria-label="第 ' +
+        place.num + " 站：" + escHtml(place.stop ? place.stop.title : place.label) +
+        '"><span>' + place.num + "</span></div>";
+      return L.divIcon({
+        className: "ok-pin-icon",
+        html: html,
+        iconSize: [48, 48],
+        iconAnchor: [24, 24]
+      });
+    }
+
+    var markers = places.map(function (p, idx) {
+      var m = L.marker([p.lat, p.lng], {
+        icon: makeIcon(p, idx, false),
+        zIndexOffset: idx * 10
+      }).addTo(map);
+      m.on("click", function (ev) {
+        L.DomEvent.stopPropagation(ev);
+        handle.selectPlace(idx);
+        if (opts.onSelectPlace) opts.onSelectPlace(idx);
+      });
+      return m;
+    });
+
+    map.on("click", function () {
+      handle.selectPlace(null);
+      if (opts.onSelectPlace) opts.onSelectPlace(null);
+    });
+
+    if (coords.length === 1) {
+      map.setView(coords[0], 14);
+    } else if (coords.length > 1) {
+      map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 14 });
+    } else {
+      map.setView([26.45, 127.85], 10);
+    }
+
+    // Ensure proper sizing after flex/tab paint on iOS Safari
+    setTimeout(function () { try { map.invalidateSize(); } catch (e) {} }, 120);
+
+    var handle = {
+      selectPlace: function (index) {
+        if (selectedIdx != null && markers[selectedIdx]) {
+          markers[selectedIdx].setIcon(makeIcon(places[selectedIdx], selectedIdx, false));
+          markers[selectedIdx].setZIndexOffset(selectedIdx * 10);
+        }
+        selectedIdx = (index != null && markers[index]) ? index : null;
+        if (selectedIdx != null) {
+          markers[selectedIdx].setIcon(makeIcon(places[selectedIdx], selectedIdx, true));
+          markers[selectedIdx].setZIndexOffset(1000);
+          try {
+            map.panTo([places[selectedIdx].lat, places[selectedIdx].lng], { animate: true });
+          } catch (e) {}
+        }
+      },
+      destroy: function () {
+        try { map.remove(); } catch (e) {}
+      }
+    };
+    return handle;
+  }
+
+  global.OkinawaMap = { mountDayMap: mountDayMap };
+})(window);

@@ -1,0 +1,32 @@
+{
+  "name": "沖繩行程助手 v2.0",
+  "short_name": "沖繩行程",
+  "lang": "zh-Hant",
+  "description": "沖繩自駕行程助手：現在／行程／地圖／記帳／結算／影音／備份／資訊",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#6673d6",
+  "theme_color": "#6673d6",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
