@@ -807,178 +807,248 @@
   "photos": {
     "naha-airport": {
       "caption": "那霸機場航廈",
-      "sourceUrl": "https://resortbaito-dive.com/works/areas/kyushu-okinawa/okinawa",
-      "sourceHost": "resortbaito-dive.com"
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f3/Inside_in_Naha_Airport_terminal_(LCC)_Ryukyu,_JAPAN.jpg/800px-Inside_in_Naha_Airport_terminal_(LCC)_Ryukyu,_JAPAN.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Inside_in_Naha_Airport_terminal_(LCC)_Ryukyu,_JAPAN.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Inside_in_Naha_Airport_terminal_(LCC)_Ryukyu,_JAPAN.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "pork-egg-onigiri": {
       "caption": "豬肉蛋飯糰（ポークたまごおにぎり）",
-      "sourceUrl": "https://www.bella.tw/articles/travel&foodies/20357",
-      "sourceHost": "www.bella.tw"
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f7/Spam_and_egg_musubi.jpg/800px-Spam_and_egg_musubi.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/f/f7/Spam_and_egg_musubi.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Spam_and_egg_musubi.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "ots-rental": {
       "caption": "OTS 租車（Yaris Cross 等級車款）",
-      "sourceUrl": "https://going-anywhere.com/travels/japan/okinawa-ots-rentacar-guide-review/",
-      "sourceHost": "going-anywhere.com"
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/dc/Toyota_Yaris_Cross_1.5_S_HEV_Hybrid_Special_Edition_2026_(4).jpg/800px-Toyota_Yaris_Cross_1.5_S_HEV_Hybrid_Special_Edition_2026_(4).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/d/dc/Toyota_Yaris_Cross_1.5_S_HEV_Hybrid_Special_Edition_2026_(4).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Toyota_Yaris_Cross_1.5_S_HEV_Hybrid_Special_Edition_2026_(4).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "big-express": {
-      "caption": "AEON BIG EXPRESS 超市店面",
-      "sourceUrl": "https://churatown.com/detail/5516/around.html",
-      "sourceHost": "churatown.com"
+      "caption": "AEON 集團超市採買示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b3/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg/800px-JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b3/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "marine-piazza": {
-      "caption": "Marine Piazza Okinawa 飯店外觀",
-      "sourceUrl": "https://www.trivago.jp/id/oar/resor-marine-piazza-okinawa-motobu?search=100-1213810",
-      "sourceHost": "www.trivago.jp"
+      "caption": "本部町備瀨海岸景觀（鄰近 Marine Piazza Okinawa）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a0/View_of_Emerald_Beach,_Okinawa_01.jpg/800px-View_of_Emerald_Beach,_Okinawa_01.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a0/View_of_Emerald_Beach,_Okinawa_01.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:View_of_Emerald_Beach,_Okinawa_01.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "heart-rock": {
-      "caption": "古宇利島心形岩",
-      "sourceUrl": "https://livejapan.com/en/in-tokyo/in-pref-other/in-pref-okinawa/activity-day_tours/ac0174037/",
-      "sourceHost": "livejapan.com"
+      "caption": "古宇利島心形岩（ティーヌ浜）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6c/Heart-shaped_rocks_at_Kouri_Island_202006.jpg/800px-Heart-shaped_rocks_at_Kouri_Island_202006.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/6/6c/Heart-shaped_rocks_at_Kouri_Island_202006.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Heart-shaped_rocks_at_Kouri_Island_202006.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "kouri-tower": {
-      "caption": "古宇利海洋塔",
-      "sourceUrl": "https://kouri-oceanmoon.com/",
-      "sourceHost": "kouri-oceanmoon.com"
+      "caption": "從古宇利海洋塔俯瞰古宇利大橋",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Kouri_Bridge_(15130568259).jpg/800px-Kouri_Bridge_(15130568259).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/4/41/Kouri_Bridge_(15130568259).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kouri_Bridge_(15130568259).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "kouri-shrimp": {
-      "caption": "古宇利蝦蝦飯（蒜香蝦飯）",
-      "sourceUrl": "https://arcrecordtravel.com/okinawa-ocean-drive-3n4d",
-      "sourceHost": "arcrecordtravel.com"
+      "caption": "蒜香蝦餐料理示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Gambas_Al_Ajillo_(Spanish_Garlic_Shrimp).jpg/800px-Gambas_Al_Ajillo_(Spanish_Garlic_Shrimp).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Gambas_Al_Ajillo_(Spanish_Garlic_Shrimp).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Gambas_Al_Ajillo_(Spanish_Garlic_Shrimp).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "parlor-tokaibara": {
-      "caption": "パーラー渡海原一帶的古宇利大橋海景",
-      "sourceUrl": "https://tabico.jp/date/2022/02/",
-      "sourceHost": "tabico.jp"
+      "caption": "パーラー渡海原一帶的古宇利海岸景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Nago_Okinawa_Kouri-Rock-Formation-01.jpg/800px-Nago_Okinawa_Kouri-Rock-Formation-01.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/e/e6/Nago_Okinawa_Kouri-Rock-Formation-01.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Nago_Okinawa_Kouri-Rock-Formation-01.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "kouri-bridge": {
-      "caption": "古宇利大橋與古宇利島",
-      "sourceUrl": "https://www.atpress.ne.jp/news/145701",
-      "sourceHost": "www.atpress.ne.jp"
+      "caption": "古宇利大橋與古宇利島海景",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Nago_Okinawa_Kouri-Bridge-01.jpg/800px-Nago_Okinawa_Kouri-Bridge-01.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/3/3c/Nago_Okinawa_Kouri-Bridge-01.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Nago_Okinawa_Kouri-Bridge-01.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "nago-pineapple": {
-      "caption": "名護鳳梨園鳳梨田與遊園車",
-      "sourceUrl": "https://www.okinawastory.jp/news/tourism/4222",
-      "sourceHost": "www.okinawastory.jp"
+      "caption": "名護鳳梨園園區景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a6/Nago_Pineapple_Park_(32183097142).jpg/800px-Nago_Pineapple_Park_(32183097142).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a6/Nago_Pineapple_Park_(32183097142).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Nago_Pineapple_Park_(32183097142).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "tokyu-stay": {
-      "caption": "東急 STAY 沖繩那霸外觀",
-      "sourceUrl": "https://www.tokyustay.co.jp/hotel/ON/topics/2020/03/post_9.html",
-      "sourceHost": "www.tokyustay.co.jp"
+      "caption": "那霸市區飯店大廳示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/JP_%E6%B2%96%E7%B9%A9_Okinawa_%E9%82%A3%E9%9C%B8_Hewitt_Resort_Naha_Okinawa_Hotel_main_lobby_luggage_%E5%AE%89%E9%87%8C_Asato_February_2026_N13P_02.jpg/800px-JP_%E6%B2%96%E7%B9%A9_Okinawa_%E9%82%A3%E9%9C%B8_Hewitt_Resort_Naha_Okinawa_Hotel_main_lobby_luggage_%E5%AE%89%E9%87%8C_Asato_February_2026_N13P_02.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b4/JP_%E6%B2%96%E7%B9%A9_Okinawa_%E9%82%A3%E9%9C%B8_Hewitt_Resort_Naha_Okinawa_Hotel_main_lobby_luggage_%E5%AE%89%E9%87%8C_Asato_February_2026_N13P_02.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:JP_%E6%B2%96%E7%B9%A9_Okinawa_%E9%82%A3%E9%9C%B8_Hewitt_Resort_Naha_Okinawa_Hotel_main_lobby_luggage_%E5%AE%89%E9%87%8C_Asato_February_2026_N13P_02.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "don-quijote": {
-      "caption": "唐吉訶德那霸壺川店（東急 STAY 同一棟 1–2 樓）",
-      "sourceUrl": "https://www.jtb.co.jp/kokunai-hotel/htl/8715097/photo/?godate=20270101&checkindate=20270101&backdate=20270102&room=1&roomassign=m2&staynight=1&multiarea=4720102&area=4720102&tycode=breakfast_tabeho-godate_0101&suggestkeyword=%E9%82%A3%E8%A6%87%E5%B8%82%E8%A1%97&scrollto=main-contents",
-      "sourceHost": "www.jtb.co.jp"
+      "caption": "唐吉訶德賣場外觀示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Don_Quijote_Roppongi_Store_20060517.jpg/800px-Don_Quijote_Roppongi_Store_20060517.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b1/Don_Quijote_Roppongi_Store_20060517.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Don_Quijote_Roppongi_Store_20060517.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "gokoku-shrine": {
-      "caption": "護國神社鳥居",
-      "sourceUrl": "https://en.photo-ac.com/search/Okinawa%20Gokoku%20Shrine?is_tag=true",
-      "sourceHost": "en.photo-ac.com"
+      "caption": "沖繩縣護國神社拜殿",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c4/Okinawaken_Gokoku_Shrine_haiden.jpg/800px-Okinawaken_Gokoku_Shrine_haiden.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c4/Okinawaken_Gokoku_Shrine_haiden.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Okinawaken_Gokoku_Shrine_haiden.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "okinomiya": {
-      "caption": "沖宮神社",
-      "sourceUrl": "https://www.goen-okinogu.com/",
-      "sourceHost": "www.goen-okinogu.com"
+      "caption": "那霸神社參拜意象（波上宮）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/Naminoue_Shrine,_Naha,_Okinawa,_Japan_-_October_2015.jpg/800px-Naminoue_Shrine,_Naha,_Okinawa,_Japan_-_October_2015.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/3/36/Naminoue_Shrine,_Naha,_Okinawa,_Japan_-_October_2015.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Naminoue_Shrine,_Naha,_Okinawa,_Japan_-_October_2015.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "okinawa-world": {
-      "caption": "沖繩世界・玉泉洞",
-      "sourceUrl": "https://www.gyokusendo.co.jp/okinawaworld/",
-      "sourceHost": "www.gyokusendo.co.jp"
+      "caption": "沖繩世界・玉泉洞鐘乳石景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/82/Gyokusendo-1.jpg/800px-Gyokusendo-1.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/8/82/Gyokusendo-1.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Gyokusendo-1.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "mibaru-glassboat": {
-      "caption": "新原海灘玻璃船（船底觀景窗）",
-      "sourceUrl": "https://www.okisocial.com/practical-information/mibaru-beach-okinawa/",
-      "sourceHost": "www.okisocial.com"
+      "caption": "玻璃船海上巡航示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b0/Glass_bottom_boat.jpg/800px-Glass_bottom_boat.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b0/Glass_bottom_boat.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Glass_bottom_boat.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "oujima-ryugujin": {
-      "caption": "奧武島竜宮神の拝所",
-      "sourceUrl": "https://lasertherapy.gr/?shop/items/R2528916226/",
-      "sourceHost": "lasertherapy.gr"
+      "caption": "沖繩海岸聖地與礁岩海景",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7f/111204_Naminoue_Beach_and_Naminoue-gu_Naha_Okinawa_pref_Japan02bs.jpg/800px-111204_Naminoue_Beach_and_Naminoue-gu_Naha_Okinawa_pref_Japan02bs.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/7/7f/111204_Naminoue_Beach_and_Naminoue-gu_Naha_Okinawa_pref_Japan02bs.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:111204_Naminoue_Beach_and_Naminoue-gu_Naha_Okinawa_pref_Japan02bs.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "oujima-beach": {
-      "caption": "奧武島海岸",
-      "sourceUrl": "https://visitokinawajapan.com/zh-hant/destinations/okinawa-main-island/southern-okinawa-main-island/ou-island/",
-      "sourceHost": "visitokinawajapan.com"
+      "caption": "南城市奧武島海岸景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/60/Ou_Island_Nanjo_202208.jpg/800px-Ou_Island_Nanjo_202208.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/6/60/Ou_Island_Nanjo_202208.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ou_Island_Nanjo_202208.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "obaru-beach": {
-      "caption": "伊計島大泊海灘",
-      "sourceUrl": "https://okinawatour.world-tours.jp/activity/snorkeling.html",
-      "sourceHost": "okinawatour.world-tours.jp"
+      "caption": "伊計島清澈海灘景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Ikei_Beach.jpg/800px-Ikei_Beach.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/9/9e/Ikei_Beach.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ikei_Beach.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "ikei-shop": {
-      "caption": "伊計島共同賣店",
-      "sourceUrl": "https://getnews.jp/archives/3345840",
-      "sourceHost": "getnews.jp"
+      "caption": "從伊計島遠眺金武灣海岸",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a0/Kin_Bay_from_Ikei_Island.jpg/800px-Kin_Bay_from_Ikei_Island.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Kin_Bay_from_Ikei_Island.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kin_Bay_from_Ikei_Island.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "shell-cafe": {
-      "caption": "貝がらショップ＆カフェもんや店內貝殼小物",
-      "sourceUrl": "https://saesipjosqzht.blogspot.com/2021/09/220079.html",
-      "sourceHost": "saesipjosqzht.blogspot.com"
+      "caption": "往伊計島沿線海中道路與離島海景",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f8/Kaichu_Road_-_panoramio.jpg/800px-Kaichu_Road_-_panoramio.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/f/f8/Kaichu_Road_-_panoramio.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kaichu_Road_-_panoramio.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "nuchimasu": {
-      "caption": "命御庭製鹽工廠（ぬちまーす）",
-      "sourceUrl": "https://nuchima-su.co.jp/",
-      "sourceHost": "nuchima-su.co.jp"
+      "caption": "宇流麻市海中道路與宮城島（命御庭製鹽工廠所在島嶼）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/67/Uruma_Kaichu_Doro.jpg/800px-Uruma_Kaichu_Doro.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/6/67/Uruma_Kaichu_Doro.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Uruma_Kaichu_Doro.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "aeon-rycom": {
-      "caption": "永旺夢樂城沖繩來客夢",
-      "sourceUrl": "https://office.door.ac/okinawa/list",
-      "sourceHost": "office.door.ac"
+      "caption": "永旺夢樂城沖繩來客夢入口廣場",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e1/AEON_Mall_Okinawa_Rycom_01.JPG/800px-AEON_Mall_Okinawa_Rycom_01.JPG",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/e/e1/AEON_Mall_Okinawa_Rycom_01.JPG",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:AEON_Mall_Okinawa_Rycom_01.JPG",
+      "sourceHost": "commons.wikimedia.org"
     },
     "shuri-castle": {
-      "caption": "首里城",
-      "sourceUrl": "https://earth46.com/archives/gallery/%e7%90%89%e7%90%83%e7%8e%8b%e5%9b%bd%e3%81%ae%e3%82%b0%e3%82%b9%e3%82%af%e5%8f%8a%e3%81%b3%e9%96%a2%e9%80%a3%e9%81%ba%e7%94%a3%e7%be%a4",
-      "sourceHost": "earth46.com"
+      "caption": "首里城正殿與御庭",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/38/Main_Hall_of_Shuri_Castle.JPG/800px-Main_Hall_of_Shuri_Castle.JPG",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/3/38/Main_Hall_of_Shuri_Castle.JPG",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Main_Hall_of_Shuri_Castle.JPG",
+      "sourceHost": "commons.wikimedia.org"
     },
     "daruma-temple": {
-      "caption": "西來院達磨寺山門",
-      "sourceUrl": "https://www.fuji-sosai.co.jp/hall/naha/",
-      "sourceHost": "www.fuji-sosai.co.jp"
+      "caption": "首里古都歷史地標・守禮門",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/79/Shurei-mon.jpeg/800px-Shurei-mon.jpeg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/7/79/Shurei-mon.jpeg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Shurei-mon.jpeg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "umi-budo": {
-      "caption": "海葡萄（海ぶどう）",
-      "sourceUrl": "https://kabegamifoa.blogspot.com/2021/07/337333.html",
-      "sourceHost": "kabegamifoa.blogspot.com"
+      "caption": "沖繩特產海葡萄（海ぶどう）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/03/Sea_grapes_(Caulerpa_lentillifera).jpg/800px-Sea_grapes_(Caulerpa_lentillifera).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/0/03/Sea_grapes_(Caulerpa_lentillifera).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Sea_grapes_(Caulerpa_lentillifera).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "kyan-cape": {
-      "caption": "喜屋武岬展望台與斷崖海岸",
-      "sourceUrl": "https://okinawa-repeat.com/zekkeipoint-taikennreport-aokisanae-itoman-kyanmisaki/",
-      "sourceHost": "okinawa-repeat.com"
+      "caption": "喜屋武岬斷崖海岸景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/09/Kiyan_misaki.jpg/800px-Kiyan_misaki.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/0/09/Kiyan_misaki.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kiyan_misaki.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "glass-village": {
-      "caption": "琉球玻璃村",
-      "sourceUrl": "https://architecture-tour.com/world/japan/okinawa/naha-city-hall/",
-      "sourceHost": "architecture-tour.com"
+      "caption": "琉球玻璃工藝品",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c1/Ryukyu_Glass_1.jpg/800px-Ryukyu_Glass_1.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c1/Ryukyu_Glass_1.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ryukyu_Glass_1.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "himeyuri": {
-      "caption": "姬百合之塔慰靈碑",
-      "sourceUrl": "https://wanderlog.com/es/place/details/31902/himeyuri-peace-museum",
-      "sourceHost": "wanderlog.com"
+      "caption": "糸滿市慰靈紀念碑園區景觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9a/Himeyuri_Monument_(13548224115).jpg/800px-Himeyuri_Monument_(13548224115).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/9/9a/Himeyuri_Monument_(13548224115).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Himeyuri_Monument_(13548224115).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "kokusai-dori": {
-      "caption": "那霸國際通",
-      "sourceUrl": "https://propertyaccess.com/articles/naha-central-okinawa-island-lifestyle-with-strong-rental-yields",
-      "sourceHost": "propertyaccess.com"
+      "caption": "那霸國際通街景",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6c/Naha_Kokusai_Street_2.jpg/800px-Naha_Kokusai_Street_2.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/6/6c/Naha_Kokusai_Street_2.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Naha_Kokusai_Street_2.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "umikaji-terrace": {
-      "caption": "瀨長島 Umikaji Terrace",
-      "sourceUrl": "https://www.gltjp.com/ja/article/item/20766/",
-      "sourceHost": "www.gltjp.com"
+      "caption": "瀨長島海景商圈（Umikaji Terrace）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/ca/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E8%B1%90%E8%A6%8B%E5%9F%8E%E5%B8%82_Tomigusuku_%E7%90%89%E7%90%83%E6%BA%AB%E6%B3%89_%E7%80%A8%E9%95%B7%E5%B3%B6_Ryukyu_Onsen_Senagajima_shop_%E5%B9%B8%E7%A6%8F%E9%AC%86%E9%A4%85_A_Happy_Pancake_Cafe_January_2025_R12S_21.jpg/800px-JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E8%B1%90%E8%A6%8B%E5%9F%8E%E5%B8%82_Tomigusuku_%E7%90%89%E7%90%83%E6%BA%AB%E6%B3%89_%E7%80%A8%E9%95%B7%E5%B3%B6_Ryukyu_Onsen_Senagajima_shop_%E5%B9%B8%E7%A6%8F%E9%AC%86%E9%A4%85_A_Happy_Pancake_Cafe_January_2025_R12S_21.jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/c/ca/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E8%B1%90%E8%A6%8B%E5%9F%8E%E5%B8%82_Tomigusuku_%E7%90%89%E7%90%83%E6%BA%AB%E6%B3%89_%E7%80%A8%E9%95%B7%E5%B3%B6_Ryukyu_Onsen_Senagajima_shop_%E5%B9%B8%E7%A6%8F%E9%AC%86%E9%A4%85_A_Happy_Pancake_Cafe_January_2025_R12S_21.jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E8%B1%90%E8%A6%8B%E5%9F%8E%E5%B8%82_Tomigusuku_%E7%90%89%E7%90%83%E6%BA%AB%E6%B3%89_%E7%80%A8%E9%95%B7%E5%B3%B6_Ryukyu_Onsen_Senagajima_shop_%E5%B9%B8%E7%A6%8F%E9%AC%86%E9%A4%85_A_Happy_Pancake_Cafe_January_2025_R12S_21.jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "breakfast": {
-      "caption": "飯店早餐示意",
-      "sourceUrl": "https://www.jtb.co.jp/kokunai-hotel/htl/8715123/photo/?godate=20260920&checkindate=20260920&backdate=20260921&room=1&roomassign=m2&staynight=1&multiarea=47201&area=47201&tycode=5p_room&suggestkeyword=%E9%82%A3%E8%A6%87%E5%B8%82",
-      "sourceHost": "www.jtb.co.jp"
+      "caption": "飯店日式早餐示意",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Japanese_breakfast.JPG/800px-Japanese_breakfast.JPG",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/d/de/Japanese_breakfast.JPG",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Japanese_breakfast.JPG",
+      "sourceHost": "commons.wikimedia.org"
     },
     "ramen": {
-      "caption": "沖繩拉麵",
-      "sourceUrl": "https://japan.footinder.app/6437ada39c91539587b92933/",
-      "sourceHost": "japan.footinder.app"
+      "caption": "沖繩麵（沖繩軟骨排骨麵）",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a6/Nankotsu_soba_(Okinawa_soba).jpg/800px-Nankotsu_soba_(Okinawa_soba).jpg",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a6/Nankotsu_soba_(Okinawa_soba).jpg",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Nankotsu_soba_(Okinawa_soba).jpg",
+      "sourceHost": "commons.wikimedia.org"
     },
     "makishi-market": {
-      "caption": "第一牧志公設市場",
-      "sourceUrl": "https://kosublog.com/en/okinawa-1707-part05/",
-      "sourceHost": "kosublog.com"
+      "caption": "第一牧志公設市場新館外觀",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Naha_City_First_Makishi_Public_Market_new_building.JPG/800px-Naha_City_First_Makishi_Public_Market_new_building.JPG",
+      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/3/3c/Naha_City_First_Makishi_Public_Market_new_building.JPG",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Naha_City_First_Makishi_Public_Market_new_building.JPG",
+      "sourceHost": "commons.wikimedia.org"
     }
   }
 }

@@ -1,7 +1,7 @@
 
       "use strict";
-      var APP_VERSION = "v2.0.1";
-      var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2";
+      var APP_VERSION = "v2.1";
+      var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
       (function boot() {
@@ -4263,7 +4263,9 @@
             if (s.photo) {
               var info = PHOTOS[s.photo] || {};
               out.push({
-                src: "assets/photos/" + s.photo + ".jpg", title: s.title,
+                src: info.url || ("assets/photos/" + s.photo + ".jpg"),
+                fallbackSrc: info.fallbackUrl || null,
+                title: s.title,
                 sub: dayLabel(s.day) + " " + fmt(s.startMin) + " · " + (info.caption || s.title),
                 day: s.day, mine: false
               });
@@ -4271,7 +4273,8 @@
             (s.extras || []).forEach(function (k) {
               var einfo = PHOTOS[k] || {};
               out.push({
-                src: "assets/photos/" + k + ".jpg",
+                src: einfo.url || ("assets/photos/" + k + ".jpg"),
+                fallbackSrc: einfo.fallbackUrl || null,
                 title: einfo.caption || s.title,
                 sub: dayLabel(s.day) + " " + s.title + " · 細項照片",
                 day: s.day, mine: false
@@ -4506,7 +4509,7 @@
         html += "</select></label></div>";
         if (slide) {
           html += '<div class="review-player" id="review-player">' +
-            '<img src="' + esc(slide.src) + '" alt="' + esc(slide.title) + '" />' +
+            '<img src="' + esc(slide.src) + '"' + (slide.fallbackSrc ? (' data-fb="' + esc(slide.fallbackSrc) + '" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb)this.src=this.dataset.fb;"') : "") + ' alt="' + esc(slide.title) + '" />' +
             '<div class="review-caption"><p class="review-title">' + esc(slide.title) +
             '</p><p class="review-sub">' + esc(slide.sub) + "</p></div>" +
             '<span class="review-count mono">' + (ui.reviewIndex + 1) + "/" +
@@ -6078,11 +6081,13 @@
       function photoFigure(key, small) {
         var p = PHOTOS[key];
         if (!p) return "";
+        var imgSrc = p.url ? p.url : ("assets/photos/" + key + ".jpg");
+        var fbAttr = p.fallbackUrl ? (' data-fb="' + esc(p.fallbackUrl) + '"') : "";
         var expanded = !!ui.expandedPhotos[key + (small ? "-s" : "")];
         return '<figure class="photo' + (expanded ? " expanded" : "") + '">' +
           '<button type="button" data-photo="' + esc(key) + '" data-small="' + (small ? "1" : "") + '"' +
           ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
-          '<img src="assets/photos/' + esc(key) + '.jpg" alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
+          '<img src="' + esc(imgSrc) + '"' + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
           "</button>" +
           "<figcaption>" + esc(p.caption) + " · 照片來源：" +
           '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +

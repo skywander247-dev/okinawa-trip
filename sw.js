@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.0 — Root Service Worker
-var CACHE = "okinawa-github-v2.0";
+// Okinawa Trip Assistant v2.1 — Root Service Worker
+var CACHE = "okinawa-github-v2.1";
 var CORE = [
   "./",
   "./index.html",
@@ -44,11 +44,27 @@ self.addEventListener("message", function (event) {
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") return;
   var url = new URL(event.request.url);
+
+  // Cache Wikimedia Commons stop photos (cache-first) so viewed photos work offline
+  if (url.hostname === "upload.wikimedia.org") {
+    event.respondWith(
+      caches.match(event.request).then(function (hit) {
+        if (hit) return hit;
+        return fetch(event.request).then(function (res) {
+          if (res && (res.ok || res.type === "opaque")) {
+            var copy = res.clone();
+            caches.open(CACHE).then(function (c) { c.put(event.request, copy); });
+          }
+          return res;
+        }).catch(function () { return hit; });
+      })
+    );
+    return;
+  }
+
   // Skip Cloudflare Access paths, external APIs, and map tiles
   if (url.origin !== self.location.origin || url.pathname.indexOf("/cdn-cgi/") === 0) return;
 
-  // Network-first for core app/data so GitHub Pages updates appear immediately;
-  // offline automatically falls back to cache.
   var isAsset = url.pathname.indexOf("/assets/") >= 0;
   if (isAsset) {
     event.respondWith(
