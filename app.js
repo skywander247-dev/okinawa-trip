@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.3";
+      var APP_VERSION = "v2.4";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -400,14 +400,24 @@
             if (!stop || !Array.isArray(obj.wishlist[sid])) return;
             wish[stop.id] = obj.wishlist[sid].filter(function (w) { return w && typeof w === "object"; })
               .map(function (w, i) {
+                var pids = [], seenP = {};
+                if (Array.isArray(w.photoIds)) {
+                  w.photoIds.forEach(function (pid) {
+                    if (typeof pid === "string" && pid && !seenP[pid]) { seenP[pid] = true; pids.push(pid); }
+                  });
+                }
+                if (typeof w.photoId === "string" && w.photoId && !seenP[w.photoId]) {
+                  seenP[w.photoId] = true; pids.push(w.photoId);
+                }
                 return {
                   id: cleanId(w.id, 100000 + i),
                   cat: WISH_CATS.some(function (c) { return c.key === w.cat; }) ? w.cat : "special",
                   text: typeof w.text === "string" ? w.text.slice(0, 200) : "",
                   done: !!w.done,
-                  photoId: typeof w.photoId === "string" && w.photoId ? w.photoId : null
+                  photoIds: pids,
+                  photoId: pids[0] || null
                 };
-              }).filter(function (w) { return w.text || w.photoId; });
+              }).filter(function (w) { return w.text || w.photoIds.length; });
           });
         }
         obj.wishlist = wish;
@@ -1237,6 +1247,28 @@
         return c ? c.label : key;
       }
       function wishItemLabel(w) { return (w && w.text) ? w.text : "（只有照片）"; }
+      function wishPhotoIdsOf(w) {
+        if (!w || typeof w !== "object") return [];
+        var out = [], seen = {};
+        if (Array.isArray(w.photoIds)) {
+          w.photoIds.forEach(function (pid) {
+            if (typeof pid === "string" && pid && !seen[pid]) { seen[pid] = true; out.push(pid); }
+          });
+        }
+        if (typeof w.photoId === "string" && w.photoId && !seen[w.photoId]) {
+          seen[w.photoId] = true; out.push(w.photoId);
+        }
+        return out;
+      }
+      function setWishPhotoIds(w, ids) {
+        var out = [], seen = {};
+        (ids || []).forEach(function (pid) {
+          if (typeof pid === "string" && pid && !seen[pid]) { seen[pid] = true; out.push(pid); }
+        });
+        w.photoIds = out;
+        w.photoId = out[0] || null;
+        return out;
+      }
 
       // ---- checklist photos: Blobs in IndexedDB only ----
       // Canvas re-encode strips EXIF/GPS. Photos (checklist, own/review
@@ -1316,7 +1348,7 @@
         var ref = {};
         Object.keys(store.wishlist || {}).forEach(function (sid) {
           (store.wishlist[sid] || []).forEach(function (w) {
-            if (w && w.photoId) ref[w.photoId] = sid;
+            wishPhotoIdsOf(w).forEach(function (pid) { ref[pid] = sid; });
           });
         });
         (store.myPhotos || []).forEach(function (p) {
@@ -1337,7 +1369,7 @@
       function checklistPhotoCount() {
         var n = 0;
         Object.keys(store.wishlist || {}).forEach(function (sid) {
-          (store.wishlist[sid] || []).forEach(function (w) { if (w && w.photoId) n++; });
+          (store.wishlist[sid] || []).forEach(function (w) { n += wishPhotoIdsOf(w).length; });
         });
         return n;
       }
@@ -1394,7 +1426,7 @@
       function photoThumbUrl(ph) { return ph.thumb || ph.full; }
       function safeRevoke(url) {
         if (!url || url.indexOf("blob:") !== 0) return;
-        if (ui.zoom && ui.zoom.src === url) return;
+        if (ui.zoom && (ui.zoom.src === url || (Array.isArray(ui.zoom.gallery) && ui.zoom.gallery.indexOf(url) >= 0))) return;
         try { URL.revokeObjectURL(url); } catch (e) {}
       }
       function setWishPhotoCache(id, entry) {
@@ -2041,7 +2073,7 @@
               var totalDrafts = (ui.wishDraftList[dKey] || []).length;
               if (added && !persistFailed) {
                 ui.wishNotice = "已選好 " + totalDrafts + " 張照片並暫存在這支手機：可不填文字直接按「新增」" +
-                  (totalDrafts > 1 ? "（會自動建立 " + totalDrafts + " 筆項目）" : "加入清單") +
+                  (totalDrafts > 1 ? "（會合併存成同一筆項目）" : "加入清單") +
                   "；不需要某張可按縮圖右上角「✕」移除。";
               } else if (added && persistFailed) {
                 ui.wishNotice = null;
@@ -2058,34 +2090,46 @@
             });
             return;
           }
-          var file = files[0];
-          processWishPhotoFile(file).then(function (photo) {
-            var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
-            if (!item) { ui.wishPhotoBusy = false; render(); return null; }
-            var oldId = item.photoId || null;
-            var newId = wishPhotoNewId();
-            return wishPhotoPut(newId, photo, target.stopId).then(function () {
-              item.photoId = newId;
+          var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
+          if (!item) { ui.wishPhotoBusy = false; render(); return; }
+          var addedIds = [], putFailed = 0, readFailed2 = 0;
+          var itemChain = Promise.resolve();
+          files.forEach(function (file) {
+            itemChain = itemChain.then(function () {
+              return processWishPhotoFile(file).then(function (photo) {
+                var newId = wishPhotoNewId();
+                return wishPhotoPut(newId, photo, target.stopId).then(function () {
+                  addedIds.push(newId);
+                }).catch(function () {
+                  putFailed++;
+                });
+              }).catch(function () {
+                readFailed2++;
+              });
+            });
+          });
+          itemChain.then(function () {
+            ui.wishPhotoBusy = false;
+            if (addedIds.length) {
+              var nextIds = wishPhotoIdsOf(item).concat(addedIds);
+              setWishPhotoIds(item, nextIds);
               var savedOk = save();
               ui.wishNotice = savedOk
-                ? (oldId ? "照片已更換並儲存。" : "照片已加入這個項目並儲存。")
+                ? ("已為這個項目加入 " + addedIds.length + " 張照片並儲存（共 " + nextIds.length + " 張，點照片可放大）。")
                 : null;
               ui.wishError = savedOk ? null
                 : "照片已存入大容量區，但文字儲存失敗；請到「備份」分頁匯出完整備份 ZIP。";
-              ui.wishPhotoBusy = false;
-              render();
-              if (oldId && oldId !== newId) wishPhotoDelete(oldId);
-            }).catch(function () {
-              if (!oldId) { item.photoId = newId; save(); }
-              ui.wishError = oldId
-                ? "新照片儲存失敗，已保留原照片；請到「備份」看儲存容量，或用「備份」分頁匯出完整備份 ZIP（含照片）。"
-                : "照片已顯示，但存不進這支手機的大容量區（空間可能不足）；請先匯出完整備份 ZIP，並到「備份」看儲存容量。";
-              ui.wishPhotoBusy = false;
-              render();
-            });
-          }).catch(function (e) {
-            ui.wishPhotoBusy = false;
-            ui.wishError = (e && e.message) ? e.message : "照片處理失敗，請換一張再試。";
+            } else {
+              ui.wishNotice = null;
+            }
+            if (putFailed) {
+              var pMsg = "有 " + putFailed + " 張照片存不進這支手機的大容量區（空間可能不足）；請到「備份」看儲存容量。";
+              ui.wishError = ui.wishError ? (ui.wishError + " " + pMsg) : pMsg;
+            }
+            if (readFailed2) {
+              var rMsg2 = "有 " + readFailed2 + " 張照片無法讀取（HEIC 可能不支援），請改選 JPG／PNG 或先截圖再選。";
+              ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg2) : rMsg2;
+            }
             render();
           });
         });
@@ -2096,7 +2140,7 @@
       function pickWishPhoto(target) {
         wishPhotoTarget = target;
         var input = ensureWishPhotoInput();
-        input.multiple = (target && target.type === "draft");
+        input.multiple = true;
         input.value = "";
         input.click();
       }
@@ -2719,12 +2763,20 @@
       function renderOverlays() {
         var html = "";
         if (ui.zoom) {
-          html += '<div class="overlay" role="dialog" aria-modal="true" aria-label="' + esc(ui.zoom.title) + '">' +
-            '<div class="overlay-bar"><span class="t">' + esc(ui.zoom.title) + "</span>" +
+          var zGal = Array.isArray(ui.zoom.gallery) && ui.zoom.gallery.length > 1 ? ui.zoom.gallery : null;
+          var zIdx = zGal ? Math.max(0, Math.min(zGal.length - 1, ui.zoom.idx || 0)) : 0;
+          var zTitle = zGal ? (ui.zoom.title + "（" + (zIdx + 1) + "/" + zGal.length + "）") : ui.zoom.title;
+          var zSrc = zGal ? zGal[zIdx] : ui.zoom.src;
+          html += '<div class="overlay" role="dialog" aria-modal="true" aria-label="' + esc(zTitle) + '">' +
+            '<div class="overlay-bar"><span class="t">' + esc(zTitle) + "</span>" +
             '<span><button type="button" data-zoom-toggle="1">' + (ui.zoom.big ? "縮小" : "再放大") + "</button> " +
             '<button type="button" data-overlay-close="1">關閉 ✕</button></span></div>' +
-            '<div class="lb-scroll"><img src="' + esc(ui.zoom.src) + '" alt="' + esc(ui.zoom.title) +
+            '<div class="lb-scroll"><img src="' + esc(zSrc) + '" alt="' + esc(zTitle) +
             '" style="width:' + (ui.zoom.big ? "220vw" : "100%") + '"></div>' +
+            (zGal
+              ? '<div class="show-bar"><button type="button" data-zoom-step="-1">‹ 上一張</button>' +
+                '<button type="button" data-zoom-step="1">下一張 ›</button></div>'
+              : "") +
             '<p class="lb-hint">可上下左右滑動看細節；按「再放大」看得更清楚。</p></div>';
         }
         if (ui.sensitiveWarn && ui.sensitiveWarn.length) {
@@ -4293,14 +4345,17 @@
           }
           if (source !== "stops") {
             wishItems(s.id).forEach(function (w) {
-              if (!w.photoId) return;
-              var photo = wishPhotoCache[w.photoId];
-              if (!photo || !photo.full) return;
-              out.push({
-                src: photo.full, title: w.text || s.title,
-                sub: dayLabel(s.day) + " " + s.title + " · 我的清單照片（" +
-                  wishCatLabel(w.cat) + "）",
-                day: s.day, mine: true
+              var pids = wishPhotoIdsOf(w);
+              pids.forEach(function (pid, pi) {
+                var photo = wishPhotoCache[pid];
+                if (!photo || !photo.full) return;
+                out.push({
+                  src: photo.full,
+                  title: (w.text || s.title) + (pids.length > 1 ? "（" + (pi + 1) + "/" + pids.length + "）" : ""),
+                  sub: dayLabel(s.day) + " " + s.title + " · 我的清單照片（" +
+                    wishCatLabel(w.cat) + "）",
+                  day: s.day, mine: true
+                });
               });
             });
             myPhotosOf(s.id).forEach(function (p) {
@@ -4591,16 +4646,21 @@
         var rows = [];
         STOPS.forEach(function (s) {
           wishItems(s.id).forEach(function (w) {
-            var photo = w.photoId ? wishPhotoCache[w.photoId] : null;
+            var pids = wishPhotoIdsOf(w);
             var row = {
               day: s.day, stop: s.title, stopId: s.id, category: wishCatLabel(w.cat),
               cat: w.cat, itemId: w.id,
               text: w.text || "", done: !!w.done,
-              hasPhoto: !!w.photoId, photoId: w.photoId || null
+              hasPhoto: pids.length > 0, photoCount: pids.length,
+              photoId: pids[0] || null, photoIds: pids
             };
             if (withPhotoData) {
-              row.photoDataUrl = (photoDataMap && w.photoId) ? (photoDataMap[w.photoId] || null) : null;
-              if (w.photoId && !row.photoDataUrl) row.photoMissing = true;
+              row.photoDataUrls = pids.map(function (pid) {
+                return (photoDataMap && photoDataMap[pid]) || null;
+              });
+              row.photoDataUrl = row.photoDataUrls[0] || null;
+              if (pids.some(function (pid) { return !(photoDataMap && photoDataMap[pid]); }))
+                row.photoMissing = true;
             }
             rows.push(row);
           });
@@ -5177,7 +5237,7 @@
         var rows = [["日期", "行程點", "分類", "項目", "有照片", "已完成", "待同步"]];
         wishlistRows().forEach(function (r) {
           rows.push([r.day, r.stop, r.category, r.text || "（只有照片）",
-            r.hasPhoto ? "是" : "", r.done ? "是" : "", ""]);
+            r.photoCount > 1 ? (r.photoCount + " 張") : r.hasPhoto ? "是" : "", r.done ? "是" : "", ""]);
         });
         return toCsvText(rows);
       }
@@ -5312,7 +5372,13 @@
           zipChain.then(function () {
             var wishRows = wishlistRows(false);
             wishRows.forEach(function (r) {
-              if (r.photoId && manifest[r.photoId]) r.photoFile = manifest[r.photoId].file;
+              var filesForRow = (r.photoIds || []).map(function (pid) {
+                return manifest[pid] ? manifest[pid].file : null;
+              }).filter(Boolean);
+              if (filesForRow.length) {
+                r.photoFiles = filesForRow;
+                r.photoFile = filesForRow[0];
+              }
             });
             var payload = basePayload(manifest, wishRows, zipPhotoBytes);
             var files = [
@@ -5672,7 +5738,9 @@
         Object.keys(storeData.wishlist || {}).forEach(function (k) {
           (storeData.wishlist[k] || []).forEach(function (w) {
             wishCount++;
-            if (w && w.photoId && !photos[w.photoId]) referencedMissing[w.photoId] = true;
+            wishPhotoIdsOf(w).forEach(function (pid) {
+              if (!photos[pid]) referencedMissing[pid] = true;
+            });
           });
         });
         missingPhotoFiles = Math.max(missingPhotoFiles,
@@ -5751,7 +5819,11 @@
               });
             }
             (Array.isArray(probe && probe.wishlist) ? probe.wishlist : []).forEach(function (r) {
-              if (r && typeof r.photoFile === "string") refs[normalizeZipName(r.photoFile)] = true;
+              if (!r) return;
+              if (typeof r.photoFile === "string") refs[normalizeZipName(r.photoFile)] = true;
+              if (Array.isArray(r.photoFiles)) r.photoFiles.forEach(function (pf) {
+                if (typeof pf === "string") refs[normalizeZipName(pf)] = true;
+              });
             });
             (Array.isArray(probe && probe.checklist) ? probe.checklist : []).forEach(function (r) {
               if (r && typeof r.photoFile === "string") refs[normalizeZipName(r.photoFile)] = true;
@@ -5925,7 +5997,7 @@
         Object.keys(store.wishlist || {}).forEach(function (k) {
           (store.wishlist[k] || []).forEach(function (w) {
             wish++;
-            if (w && w.photoId) photos++;
+            photos += wishPhotoIdsOf(w).length;
           });
         });
         return {
@@ -6036,7 +6108,7 @@
         var checklistPhotoIds = [];
         Object.keys(store.wishlist || {}).forEach(function (k) {
           (store.wishlist[k] || []).forEach(function (w) {
-            if (w && w.photoId) checklistPhotoIds.push(w.photoId);
+            wishPhotoIdsOf(w).forEach(function (pid) { checklistPhotoIds.push(pid); });
           });
         });
         store = {
@@ -6391,51 +6463,65 @@
             html += '<ul class="wish-items">';
             catItems.forEach(function (w) {
               var label = wishItemLabel(w);
-              var photo = w.photoId ? wishPhotoCache[w.photoId] : null;
-              html += "<li>";
-              // 文字在上、照片在下、操作按鈕在照片下方
+              var pids = wishPhotoIdsOf(w);
+              var hasMissing = false;
+              html += '<li class="wish-card-item">';
+              // 1. 單一文字標題（同一筆項目統整旗下所有照片）
               var editing = ui.editingWish && ui.editingWish.id === w.id;
               if (editing) {
                 html += '<span class="wish-edit"><input class="input" id="wish-edit-input" maxlength="200" ' +
-                  'placeholder="' + (w.photoId ? "文字可留空，只留照片" : "") + '" ' +
+                  'placeholder="' + (pids.length ? "文字可留空，只留照片" : "") + '" ' +
                   'aria-label="編輯清單項目" value="' + esc(ui.editingWish.text) + '">' +
                   '<button type="button" class="wish-mini" data-wish-save="1">儲存</button>' +
                   '<button type="button" class="wish-mini" data-wish-cancel="1">取消</button></span>';
               } else {
                 html += '<label><input type="checkbox" data-wish-check="' + esc(w.id) + '"' +
                   (w.done ? " checked" : "") + ' aria-label="標記完成：' + esc(label) + '">' +
-                  '<span' + (w.done ? ' class="done-text"' : "") + ">" + esc(label) + "</span></label>";
+                  '<span' + (w.done ? ' class="done-text"' : "") + ">" + esc(label) +
+                  (pids.length > 1 ? ' <span class="wish-photo-count">' + pids.length + ' 張照片</span>' : "") +
+                  "</span></label>";
               }
-              if (w.photoId && photo) {
-                html += '<button type="button" class="wish-thumb" data-wish-photo-zoom="' + w.id +
-                  '" aria-label="放大照片：' + esc(label) + '"><img src="' + esc(photoThumbUrl(photo)) +
-                  '" alt="清單照片：' + esc(label) + '"></button>';
-              } else if (w.photoId) {
-                html += '<span class="wish-thumb-ph">' +
-                  (wishPhotoLoadOk ? "照片遺失"
-                    : wishPhotoLoadState === "error" ? "照片讀取失敗" : "照片載入中…") +
-                  "</span>";
-                if (wishPhotoLoadOk) {
-                  html += '<p class="wish-missing-note">這支手機找不到這張照片的檔案。可能曾用不同開啟方式（其他瀏覽器／LINE 等資料不互通），或瀏覽器清除了本機照片。按「換照片」可重新選原圖；若之前匯出過備份（ZIP／JSON），可到「備份」分頁「從備份還原」。</p>' +
+              // 2. 照片整齊網格排列（單張自適應、多張並排方格，每張右上角獨立 ✕ 移除、點擊可放大切換）
+              if (pids.length) {
+                html += '<div class="wish-thumb-grid' + (pids.length === 1 ? " single" : "") + '">';
+                pids.forEach(function (pid, pi) {
+                  var photo = wishPhotoCache[pid];
+                  html += '<div class="wish-thumb-cell">';
+                  if (photo) {
+                    html += '<button type="button" class="wish-thumb-btn" data-wish-photo-zoom="' + w.id +
+                      '" data-wish-photo-idx="' + pi + '" aria-label="放大照片 ' + (pi + 1) + "/" + pids.length + "：" + esc(label) + '">' +
+                      '<img src="' + esc(photoThumbUrl(photo)) + '" alt="清單照片 ' + (pi + 1) + "：" + esc(label) + '"></button>';
+                  } else {
+                    hasMissing = true;
+                    html += '<span class="wish-thumb-ph">' +
+                      (wishPhotoLoadOk ? "照片遺失"
+                        : wishPhotoLoadState === "error" ? "照片讀取失敗" : "照片載入中…") +
+                      "</span>";
+                  }
+                  if (!editing) {
+                    html += '<button type="button" class="wish-draft-x" data-wish-photo-remove-one="' + w.id +
+                      '" data-photo-id="' + esc(pid) + '" aria-label="移除這張照片：' + esc(label) + '">✕</button>';
+                  }
+                  html += "</div>";
+                });
+                html += "</div>";
+                if (hasMissing && wishPhotoLoadOk) {
+                  html += '<p class="wish-missing-note">這支手機找不到部分照片的檔案。可能曾用不同開啟方式（其他瀏覽器／LINE 等資料不互通），或瀏覽器清除了本機照片。點「+ 加照片」可補選原圖，或到「備份」分頁「從備份還原」。</p>' +
                     '<span class="wish-actions"><button type="button" class="wish-mini wish-photo-btn" data-wish-photo-retry="1">重新讀取照片</button></span>';
-                } else if (wishPhotoLoadState === "error") {
-                  html += '<p class="wish-missing-note">照片暫時讀不出來，不一定遺失。按「重新讀取照片」再試；若仍失敗，請固定用同一個網址（或主畫面圖示）開啟，不要換其他瀏覽器／LINE 等不同開啟方式。</p>' +
+                } else if (hasMissing && wishPhotoLoadState === "error") {
+                  html += '<p class="wish-missing-note">照片暫時讀不出來，不一定遺失。按「重新讀取照片」再試；若仍失敗，請固定用同一個網址（或主畫面圖示）開啟。</p>' +
                     '<span class="wish-actions"><button type="button" class="wish-mini wish-photo-btn" data-wish-photo-retry="1">重新讀取照片</button></span>';
                 }
               }
+              // 3. 單一精簡操作列（整個項目共用一組按鈕）
               if (!editing) {
                 html += '<span class="wish-actions">' +
                   '<button type="button" class="wish-mini wish-photo-btn" data-wish-photo-pick="' + w.id +
-                  '" aria-label="' + (w.photoId ? "更換照片：" : "加照片：") + esc(label) + '">' +
-                  (w.photoId ? "換照片" : "加照片") + "</button>" +
-                  (w.photoId
-                    ? '<button type="button" class="wish-mini danger" data-wish-photo-remove="' + w.id +
-                      '" aria-label="移除照片：' + esc(label) + '">移除照片</button>'
-                    : "") +
+                  '" aria-label="加照片到此項目：' + esc(label) + '">+ 加照片</button>' +
                   '<button type="button" class="wish-mini" data-wish-edit="' + w.id +
                   '" aria-label="編輯：' + esc(label) + '">編輯</button>' +
                   '<button type="button" class="wish-mini danger" data-wish-del="' + w.id +
-                  '" aria-label="刪除：' + esc(label) + '">刪除</button></span>';
+                  '" aria-label="刪除整個項目：' + esc(label) + '">刪除</button></span>';
               }
               html += "</li>";
             });
@@ -6445,7 +6531,7 @@
           if (drafts.length) {
             html += '<div class="wish-draft"><span class="t">已選好 <strong>' + drafts.length +
               '</strong> 張照片，可不填文字直接按「新增」' +
-              (drafts.length > 1 ? '（將建立 ' + drafts.length + ' 筆項目）' : '') + '。</span>' +
+              (drafts.length > 1 ? '（將合併存成同一筆項目）' : '') + '。</span>' +
               '<div class="wish-draft-grid">';
             drafts.forEach(function (d, di) {
               html += '<div class="wish-draft-item">' +
@@ -7549,6 +7635,17 @@
             render();
           });
         });
+        app.querySelectorAll("[data-zoom-step]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (!ui.zoom || !Array.isArray(ui.zoom.gallery) || ui.zoom.gallery.length < 2) return;
+            var delta = Number(btn.getAttribute("data-zoom-step")) || 0;
+            var len = ui.zoom.gallery.length;
+            ui.zoom.idx = ((ui.zoom.idx || 0) + delta + len) % len;
+            ui.zoom.src = ui.zoom.gallery[ui.zoom.idx];
+            ui.zoom.big = false;
+            render();
+          });
+        });
         app.querySelectorAll("[data-overlay-close]").forEach(function (el) {
           el.addEventListener("click", function () {
             ui.zoom = null;
@@ -7833,23 +7930,13 @@
           }
           function finishMany(photoIds) {
             var list = wishListFor(stopId);
-            var baseId = Date.now() * 100 + Math.floor(Math.random() * 90);
-            if (!photoIds.length) {
-              list.push({
-                id: baseId,
-                cat: catKey, text: text, done: false, photoId: null
-              });
-            } else {
-              photoIds.forEach(function (pid, idx) {
-                var itemText = text
-                  ? (photoIds.length > 1 ? (text + " (" + (idx + 1) + "/" + photoIds.length + ")").slice(0, 200) : text)
-                  : "";
-                list.push({
-                  id: baseId + idx,
-                  cat: catKey, text: itemText, done: false, photoId: pid
-                });
-              });
-            }
+            var cleanIds = (photoIds || []).filter(Boolean);
+            list.push({
+              id: Date.now() * 100 + Math.floor(Math.random() * 90),
+              cat: catKey, text: text, done: false,
+              photoIds: cleanIds,
+              photoId: cleanIds[0] || null
+            });
             var savedOk = save();
             ui.wishInputs[key] = "";
             ui.wishDraftList[key] = [];
@@ -7857,9 +7944,9 @@
             ui.wishError = savedOk ? null
               : "文字儲存失敗：項目先顯示在畫面上，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
             ui.wishNotice = savedOk
-              ? (photoIds.length > 1
-                  ? "已加入 " + photoIds.length + " 筆清單項目並儲存（各附 1 張照片，點照片可放大）。"
-                  : photoIds.length === 1
+              ? (cleanIds.length > 1
+                  ? "已加入清單並儲存（合併為 1 筆項目、附 " + cleanIds.length + " 張照片，點任一照片可放大切換）。"
+                  : cleanIds.length === 1
                     ? "已加入清單並儲存（含照片，點照片可放大）。"
                     : "已加入清單並儲存。")
               : null;
@@ -7933,7 +8020,7 @@
               wishItems(ui.openListId).filter(function (w) { return w.id !== id; });
             if (ui.editingWish && ui.editingWish.id === id) ui.editingWish = null;
             save();
-            if (doomed && doomed.photoId) wishPhotoDelete(doomed.photoId);
+            if (doomed) wishPhotoIdsOf(doomed).forEach(function (pid) { wishPhotoDelete(pid); });
             render();
           });
         });
@@ -7969,7 +8056,7 @@
             var text = ui.editingWish.text.trim().slice(0, 200);
             var id = ui.editingWish.id;
             var target = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
-            if (!text && !(target && target.photoId)) {
+            if (!text && !(target && wishPhotoIdsOf(target).length)) {
               var el = document.getElementById("wish-edit-input");
               if (el) el.focus();
               return;
@@ -8029,23 +8116,26 @@
               id: Number(btn.getAttribute("data-wish-photo-pick")) });
           });
         });
-        app.querySelectorAll("[data-wish-photo-remove]").forEach(function (btn) {
+        app.querySelectorAll("[data-wish-photo-remove-one]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
-            var id = Number(btn.getAttribute("data-wish-photo-remove"));
+            var id = Number(btn.getAttribute("data-wish-photo-remove-one"));
+            var pid = btn.getAttribute("data-photo-id");
             var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
-            if (!item || !item.photoId) return;
-            var photoId = item.photoId;
-            item.photoId = null;
-            if (!item.text) {
+            if (!item || !pid) return;
+            var nextIds = wishPhotoIdsOf(item).filter(function (x) { return x !== pid; });
+            setWishPhotoIds(item, nextIds);
+            if (!item.text && !nextIds.length) {
               store.wishlist[String(ui.openListId)] =
                 wishItems(ui.openListId).filter(function (w) { return w.id !== id; });
-              ui.wishNotice = "照片已移除；這個項目只有照片，所以項目一併刪除了。";
+              ui.wishNotice = "最後一張照片已移除；這個項目沒有文字，所以項目一併刪除了。";
             } else {
-              ui.wishNotice = "照片已移除，文字項目保留。";
+              ui.wishNotice = nextIds.length
+                ? ("已移除 1 張照片，此項目還剩 " + nextIds.length + " 張照片。")
+                : "照片已移除，文字項目保留。";
             }
             save();
-            wishPhotoDelete(photoId);
+            wishPhotoDelete(pid);
             render();
           });
         });
@@ -8059,10 +8149,27 @@
         app.querySelectorAll("[data-wish-photo-zoom]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var id = Number(btn.getAttribute("data-wish-photo-zoom"));
+            var idx = Number(btn.getAttribute("data-wish-photo-idx")) || 0;
             var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
-            var photo = item && item.photoId ? wishPhotoCache[item.photoId] : null;
-            if (!photo) return;
-            ui.zoom = { src: photo.full, title: wishItemLabel(item), big: false };
+            if (!item) return;
+            var pids = wishPhotoIdsOf(item);
+            var gallery = [];
+            var mappedIdx = 0;
+            pids.forEach(function (pid, pi) {
+              var ph = wishPhotoCache[pid];
+              if (ph && ph.full) {
+                if (pi === idx) mappedIdx = gallery.length;
+                gallery.push(ph.full);
+              }
+            });
+            if (!gallery.length) return;
+            ui.zoom = {
+              src: gallery[mappedIdx],
+              gallery: gallery.length > 1 ? gallery : null,
+              idx: mappedIdx,
+              title: wishItemLabel(item),
+              big: false
+            };
             render();
           });
         });

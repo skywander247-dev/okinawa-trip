@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.3 — Root Service Worker
-var CACHE = "okinawa-github-v2.3";
+// Okinawa Trip Assistant v2.4 — Root Service Worker
+var CACHE = "okinawa-github-v2.4";
 var CORE = [
   "./",
   "./index.html",
