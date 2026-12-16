@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.5";
+      var APP_VERSION = "v2.6";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -692,20 +692,21 @@
         saveState.failed = true;
         return false;
       }
-      function saveStatusHtml() {
+      function saveStatusHtml(actionLabel) {
+        var act = actionLabel || "新增";
         if (saveState.failed)
-          return '<p class="save-status bad" role="alert">⚠ 儲存失敗：這支手機目前存不進去（空間不足或瀏覽器限制），關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。</p>';
+          return '<p class="save-status bad" role="alert">⚠ 儲存失敗：這支手機目前存不進去（空間不足或瀏覽器限制），關閉後可能消失。請到「管理」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。</p>';
         if (saveState.at) {
           var d = new Date(saveState.at);
           var hh = String(d.getHours()).padStart(2, "0");
           var mm = String(d.getMinutes()).padStart(2, "0");
           return '<p class="save-status" role="status">✓ 已儲存 ' + hh + ":" + mm +
-            '（存在這支手機，按「新增」即自動儲存，不需再按儲存）</p>';
+            '（存在這支手機，按「' + esc(act) + '」即自動儲存，不需再按儲存）</p>';
         }
         return '<p class="save-status" role="status">' +
           (saveState.loadedExisting
-            ? "✓ 已載入這支手機先前儲存的資料；新增後會自動儲存並顯示時間。"
-            : "新增後會自動儲存到這支手機，並在此顯示儲存時間。") + "</p>";
+            ? "✓ 已載入這支手機先前儲存的資料；按「" + esc(act) + "」即自動儲存並顯示時間。"
+            : "按「" + esc(act) + "」後會自動儲存到這支手機，並在此顯示儲存時間。") + "</p>";
       }
 
       // ---- ui state ----
@@ -1910,7 +1911,7 @@
         var hasData = counts.photos + counts.checklist + counts.expenses > 0;
         if (!last)
           return hasData
-            ? "這支手機還沒有備份紀錄（舊版匯出的備份不會被記錄）。建議到「備份」匯出完整 ZIP，存到手機檔案或雲端當保險。"
+            ? "這支手機還沒有備份紀錄（舊版匯出的備份不會被記錄）。建議到「管理」分頁匯出完整 ZIP，存到手機檔案或雲端當保險。"
             : null;
         if (last.failedPhotos > 0)
           return "上次備份（" + fmtBackupTime(last.at) + "）有 " + last.failedPhotos +
@@ -2180,7 +2181,7 @@
               } else if (added && persistFailed) {
                 ui.wishNotice = null;
                 ui.wishError = "照片已選好（共 " + totalDrafts + " 張），但有 " + persistFailed +
-                  " 張暫存失敗（空間可能不足）；請不要關閉程式，直接按「新增」加入清單，並到「備份」看儲存容量。";
+                  " 張暫存失敗（空間可能不足）；請不要關閉程式，直接按「新增」加入清單，並到「管理」分頁看儲存容量。";
               } else {
                 ui.wishNotice = null;
               }
@@ -2220,12 +2221,12 @@
                 ? ("已為這個項目加入 " + addedIds.length + " 張照片並儲存（共 " + nextIds.length + " 張，點照片可放大）。")
                 : null;
               ui.wishError = savedOk ? null
-                : "照片已存入大容量區，但文字儲存失敗；請到「備份」分頁匯出完整備份 ZIP。";
+                : "照片已存入大容量區，但文字儲存失敗；請到「管理」分頁匯出完整備份 ZIP。";
             } else {
               ui.wishNotice = null;
             }
             if (putFailed) {
-              var pMsg = "有 " + putFailed + " 張照片存不進這支手機的大容量區（空間可能不足）；請到「備份」看儲存容量。";
+              var pMsg = "有 " + putFailed + " 張照片存不進這支手機的大容量區（空間可能不足）；請到「管理」分頁看儲存容量。";
               ui.wishError = ui.wishError ? (ui.wishError + " " + pMsg) : pMsg;
             }
             if (readFailed2) {
@@ -2252,7 +2253,7 @@
       var myPhotoTarget = null;
       function pickMyPhotos(stopId, useCamera) {
         if (ui.simEnabled) {
-          ui.myPhotoMsg[stopId] = "模擬模式中不能上傳照片；先在「資訊」結束模擬。";
+          ui.myPhotoMsg[stopId] = "模擬模式中不能上傳照片；請先結束模擬（上方橫幅或「管理」分頁）。";
           renderKeepScroll();
           return;
         }
@@ -2318,14 +2319,14 @@
           ui.myPhotoMsg[stopId] =
             (added ? "已加入 " + added + " 張照片，存在這支手機。" : "") +
             (failed ? "有 " + failed + " 張處理失敗（HEIC 可能不支援，請改選 JPG／PNG，或先截圖再選截圖）。" : "") +
-            (!savedOk ? "文字儲存失敗，請到「備份」匯出完整備份 ZIP。" : "");
+            (!savedOk ? "文字儲存失敗，請到「管理」分頁匯出完整備份 ZIP。" : "");
           if (added) ui.myPhotoCaptions[stopId] = "";
           renderKeepScroll();
         });
       }
       function deleteMyPhoto(stopId, id) {
         if (ui.simEnabled) {
-          ui.myPhotoMsg[stopId] = "模擬模式中不能刪除照片；先在「資訊」結束模擬。";
+          ui.myPhotoMsg[stopId] = "模擬模式中不能刪除照片；請先結束模擬（上方橫幅或「管理」分頁）。";
           renderKeepScroll();
           return;
         }
@@ -2745,120 +2746,6 @@
         html += infoImage("assets/symptoms.png", "症狀說明圖卡（日文／中文對照）",
           "症狀說明圖卡：發燒、鼻塞、頭痛等日文說法對照");
 
-        // Home-screen install + offline (GitHub Pages first-party site)
-        html += '<h2 class="info-h">放到主畫面，快速開啟</h2>';
-        html += '<p class="small" style="margin:0.5rem 0 0">用 Safari「分享 → 加入主畫面」即可，之後點圖示全螢幕開啟。</p>';
-        html += helpDetails("home-screen-steps", "加入主畫面步驟與離線說明",
-          '<ol class="info-list">' +
-          '<li>用 iPhone Safari 開啟本頁網址。</li>' +
-          '<li>點下方「分享」按鈕，選「加入主畫面」。</li>' +
-          '<li>名稱改成「沖繩行程」，點「加入」。</li>' +
-          '<li>之後點主畫面圖示開啟；資料存在這支手機，完全關閉重開仍在。</li>' +
-          "</ol>" +
-          '<p>離線：第一次連網開啟後，程式會把行程、照片與圖卡快取到手機，之後沒網路也能開啟（地圖底圖與匯率更新需要網路，離線時顯示快取或內建參考值）。請勿清除 Safari 網站資料，清除後本機清單、記帳與照片會消失；請定期在「備份」分頁匯出完整備份 ZIP，換手機或清資料後可在「備份」分頁「從備份還原」救回。兩支手機的資料不互相同步，各存各的。本頁是公開網站，任何拿到網址的人都能看到行程；程式內未放訂位代號、座位、預約編號等敏感資料，也請勿自行輸入。</p>');
-
-        // Sensitive-data warning
-        html += '<h2 class="info-h">敏感資料警示</h2>';
-        html += '<p class="small" style="margin:0.5rem 0 0">清單與記帳備註請勿存訂位代號、護照、電話、Email 等敏感資料。</p>';
-        html += helpDetails("sensitive-how", "敏感資料偵測說明",
-          '<p>在「我的清單」（含照片說明）、清單編輯與記帳備註輸入文字時，程式會檢查是否像 Email、電話、護照／身分證字號、信用卡號、訂位／預約代號，或敏感關鍵字旁邊的代碼；偵測到會跳出警示，你可以取消回去修改，或仍要儲存。價格、時間、MapCode 等一般旅遊數字不會觸發。</p>' +
-          '<p>提醒：偵測是格式比對，可能誤判也可能漏掉，照片裡的文字更偵測不到。訂位代號、護照、電話、Email 等請不要存進本程式，改存 iPhone「備忘錄」上鎖或 Apple Wallet；匯入備份時若內容含疑似敏感資料，確認畫面也會提醒。</p>');
-
-        // Simulation / test mode: kept for pre-trip rehearsal but collapsed
-        // to one summary row by default (open state via ui.helpOpen, seeded
-        // open when a simulation starts so 結束模擬 stays reachable).
-        html += '<details class="help-details help-section" data-help-key="sim-section"' +
-          (ui.helpOpen["sim-section"] ? " open" : "") +
-          '><summary><h2>模擬模式（出發前演練）</h2>' +
-          (ui.simEnabled ? '<span class="sim-on">模擬中</span>' : "") + "</summary>";
-        html += '<p class="small" style="margin:0.5rem 0 0">出發前演練用；模擬記錄與真實記錄完全分開。</p>';
-        html += helpDetails("sim-how", "模擬演練說明",
-          '<p>出發前先在沙發上演練：設定一個假想的日本時間後，「現在」頁與每站的「我到了／我離開了」按鈕會解鎖，延誤調整、略過此站、固定／期限時間紅字警示都能實際操作。' +
-          '<strong>模擬記錄與真實記錄完全分開</strong>，只存在這次開啟的記憶體，重新整理頁面就清除；模擬時間會隨真實時間往前走。模擬中記帳、清單、照片、匯入與定位設定會被擋下，不會寫入真實資料。若不小心在一般模式按了「我到了／我離開了」，用下方「一鍵恢復原狀」一次清除，不用逐站處理。</p>');
-        html += '<label class="field">假想日本時間<input class="input" type="datetime-local" id="sim-datetime" value="' +
-          esc(ui.simInput) + '" aria-label="模擬日本時間"></label>';
-        html += '<div class="btnrow">' +
-          '<button type="button" class="btn" data-sim-preset="2027-04-13T10:00">4/13 10:00 古宇利</button>' +
-          '<button type="button" class="btn" data-sim-preset="2027-04-14T14:35">4/14 14:35 玻璃船前</button>' +
-          '<button type="button" class="btn" data-sim-preset="2027-04-16T09:30">4/16 09:30 首里城</button></div>';
-        html += '<div class="btnrow">' +
-          (ui.simEnabled
-            ? '<button type="button" class="btn primary" data-sim-start="1">套用上方時間重新演練</button>' +
-              '<button type="button" class="btn warn-btn" data-sim-exit="1">結束模擬，回到真實時間</button>' +
-              '<button type="button" class="btn" data-sim-clear="1">清除模擬記錄並重設計時</button>'
-            : '<button type="button" class="btn primary" data-sim-start="1">啟用模擬並到「現在」頁</button>') +
-          "</div>";
-        if (ui.simNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.simNotice) + "</p>";
-        if (ui.simEnabled) {
-          var simCount = Object.keys(ui.simVisits).length;
-          html += '<p class="small dim" style="margin:0.5rem 0 0">目前模擬時間 ' +
-            esc(effectiveTodayStr()) + " " + jstTime(new Date(nowMs())) +
-            "，模擬抵達／離開記錄 " + simCount + " 站。</p>";
-        }
-        html += "</details>";
-
-        // One-tap reset — same scopes and two-step confirmation as MVP.
-        var rc = resetCounts();
-        html += '<h2 class="info-h">一鍵恢復原狀</h2>';
-        html += helpDetails("reset-how", "恢復範圍說明",
-          '<p>在一般模式按了「我到了／我離開了」、延誤順延或略過站點，不必逐站清除，在這裡一鍵回到原定行程。模擬模式的記錄本來就不會寫入真實資料，結束模擬即消失；這裡清的是真實記錄。行程內容本身（站點、時間、MapCode、電話）與每站「我的照片」（目前 ' +
-          rc.myPhotos + ' 張）永遠保留。</p>');
-        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" aria-live="polite">目前狀態：' +
-          rc.visits + " 站有實際抵達／離開記錄、" + rc.delayDays + " 天有延誤、" +
-          rc.skipped + " 站被略過；清單 " + rc.wishlist + " 項、記帳 " +
-          rc.expenses + " 筆。</p>";
-        html += '<div class="btnrow" style="flex-direction:column;align-items:stretch">' +
-          '<button type="button" class="btn primary" data-reset-trip="1">一鍵恢復行程時間原狀（保留清單・記帳・照片）</button>' +
-          '<button type="button" class="btn danger" data-reset-all="1">全部重置（含清單與記帳，照片保留）</button></div>';
-        if (ui.resetNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">✓ ' + esc(ui.resetNotice) + "</p>";
-        if (resetUndoSnapshot)
-          html += '<div class="btnrow"><button type="button" class="btn" data-reset-undo="1">復原上次「恢復行程時間原狀」前的記錄（本次開啟期間有效）</button></div>';
-        var resetScope = ui.resetConfirmTrip ? "schedule"
-          : ui.resetConfirmFull ? "all" : null;
-        if (resetScope) {
-          var scheduleLines = [
-            "清除全部站點的實際抵達／離開記錄（目前 " + rc.visits + " 站有記錄）",
-            "清除全部延誤順延（目前 " + rc.delayDays + " 天有延誤），行程時間回到原定",
-            "取消全部「略過此站」（目前 " + rc.skipped + " 站）",
-            "清除自動定位的首次發現／最後在範圍內與待確認提示，並結束模擬模式"
-          ];
-          html += '<div class="geo-notice" role="alertdialog" aria-label="' +
-            (resetScope === "schedule" ? "恢復行程時間原狀？" : "全部重置？") + '">';
-          if (ui.resetStep === 1) {
-            html += "<strong>" + (resetScope === "schedule"
-              ? "恢復行程時間原狀？" : "全部重置？") + "</strong><p style=\"margin:0.5rem 0 0\">將會：</p><ul style=\"margin:0.25rem 0 0;padding-left:1.25rem\">";
-            scheduleLines.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
-            if (resetScope === "all") {
-              html += "<li><strong>另外刪除全部「我的清單」項目（目前 " + rc.wishlist +
-                " 項，含清單附的照片）</strong></li>";
-              html += "<li><strong>另外刪除全部記帳（目前 " + rc.expenses + " 筆）</strong></li>";
-            }
-            html += "</ul><p style=\"margin:0.5rem 0 0\">" + (resetScope === "schedule"
-              ? "保留：我的清單、記帳、每站照片、行程內容。"
-              : "保留：每站「我的照片」與行程內容；清單附的照片會隨清單項目一起刪除。") + "</p>";
-            html += '<p style="margin:0.5rem 0 0;font-weight:700">' + (resetScope === "schedule"
-              ? "清除後，本次開啟期間可在本頁按「復原」把記錄放回來；關閉程式後就無法復原。若這些是真實旅程記錄，請先到「備份」分頁匯出備份再清除。"
-              : "全部重置無法復原。若這些是真實旅程記錄，請先到「備份」分頁匯出備份再清除。") + "</p>";
-            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
-              '<button type="button" class="btn danger" data-reset-next="1">我了解，繼續</button></div>';
-          } else {
-            html += "<strong>最後確認</strong><p style=\"margin:0.5rem 0 0\">" +
-              (resetScope === "schedule"
-                ? "確定要清除 " + rc.visits + " 站實際抵達／離開、" + rc.delayDays +
-                  " 天延誤與 " + rc.skipped + " 站略過標記，回到原定行程時間嗎？清單、記帳與照片保留。清除後本次開啟期間可復原。"
-                : "確定要全部重置嗎？除了行程時間記錄，還會刪除清單 " + rc.wishlist +
-                  " 項與記帳 " + rc.expenses + " 筆（每站照片保留）。此動作無法復原。") + "</p>";
-            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
-              '<button type="button" class="btn warn-btn" data-reset-confirm="1">' +
-              (resetScope === "schedule" ? "確定恢復原狀" : "確定全部重置") + "</button></div>";
-          }
-          html += "</div>";
-        }
-
-        // Realtime traffic evaluation
-        html += helpDetails("traffic-eval", "即時路況車程（評估結果）",
-          '<p>已調查 Google Routes API 的即時路況（traffic-aware）功能：它屬於 <strong>Pro 計費等級，每月前 5,000 次免費，超過後每 1,000 次 US$10</strong>，而且必須綁定 Google Cloud 帳單帳戶與 API 金鑰。GitHub Pages 是公開網站，金鑰放在頁面裡任何人都能取用、可能被盜用產生費用；依「要收費就不開發」的原則，<strong>程式內不做即時路況</strong>。需要即時 ETA 時，點每站的「Google 導航到此站」，Google Maps 會顯示含路況的車程；程式內的車程與「最晚出發」提醒則依行程預估時間計算。' +
-          '<a href="https://developers.google.com/maps/billing-and-pricing/pricing" target="_blank" rel="noopener noreferrer">Google Maps Platform 價格表</a>（2026/12/14 查詢）</p>', "help-section");
         return html;
       }
 
@@ -4233,8 +4120,6 @@
           var sc = schedOf(s);
           return fmt(sc.start) + (s.endMin != null ? " – " + fmt(sc.end) : "");
         }
-        var dayExpenses = store.expenses.filter(function (e) { return e.day === today; });
-        var dayTotal = dayExpenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
         var grandTotal = store.expenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
         var html = '<div class="stack">';
         html += '<section class="card" aria-label="現在與下一個行程">';
@@ -4255,7 +4140,7 @@
           html += '<p class="small dim" style="margin:0.25rem 0 0;line-height:1.7">全程花費 ' +
             jpy(grandTotal) + esc(expensesTwdText(store.expenses)) +
             "，我的照片 " + myPhotoCount(null) +
-            " 張。可到「結算」看每日明細、「影音」播放回顧、「備份」匯出保存。</p>";
+            " 張。可到「結算」看每日明細、「影音」播放回顧、「管理」匯出保存。</p>";
         } else {
           if (!current && next)
             html += '<p style="margin:0.5rem 0 0;font-weight:700">移動／空檔中，下一站如下。</p>';
@@ -4368,7 +4253,7 @@
           html += '<div style="margin-top:1rem"><button type="button" class="btn-visit" disabled ' +
             'aria-label="我到了（旅行當天啟用）">我到了</button>' +
             helpDetails("now-manual-how", "使用說明",
-              '<p>旅行當天（或在「資訊」開啟模擬模式）這裡會出現大按鈕：到站按「我到了」、離站按「我離開了」，系統記錄當下時間並詢問是否順延後續行程；每張行程卡上也有同樣的按鈕。</p>') +
+              '<p>旅行當天（或在「管理」分頁開啟模擬模式）這裡會出現大按鈕：到站按「我到了」、離站按「我離開了」，系統記錄當下時間並詢問是否順延後續行程；每張行程卡上也有同樣的按鈕。</p>') +
             "</div>";
         }
         var manualTarget = null;
@@ -4388,21 +4273,11 @@
               jstTime(new Date(now)) + "）為抵達</p>";
           html += "</div>";
         }
-        html += '<div class="btnrow" style="margin-top:1rem">';
-        if (next)
-          html += '<a class="btn primary" href="' + esc(navUrl(next)) +
-            '" target="_blank" rel="noopener noreferrer">導航到下一站</a>';
-        if ((current || next) && !afterTrip)
-          html += '<button type="button" class="btn warn-btn" data-now-delay="' +
-            esc((current || next).id) + '">延誤調整</button>';
-        if (next)
-          html += '<button type="button" class="btn" data-goto-plan="' + next.day + '">看' +
-            esc(dayLabel(next.day)) + "行程</button>";
-        html += "</div>";
-        html += '<div class="chips" style="margin-top:1rem">' +
-          '<span class="chip">本日已花 ' + jpy(dayTotal) + esc(expensesTwdText(dayExpenses)) + "</span>" +
-          '<span class="chip">全程 ' + jpy(grandTotal) + esc(expensesTwdText(store.expenses)) + "</span>" +
-          '<span class="chip">我的照片 ' + myPhotoCount(null) + " 張</span></div>";
+        if (next) {
+          html += '<div class="btnrow" style="margin-top:1rem">' +
+            '<a class="btn primary" href="' + esc(navUrl(next)) +
+            '" target="_blank" rel="noopener noreferrer">導航到下一站</a></div>';
+        }
         html += "</section>";
         if (!beforeTrip && !afterTrip) {
           var focusDay = (current || next || {}).day || today;
@@ -4410,7 +4285,6 @@
           Object.keys(warnings).forEach(function (id) {
             html += '<p class="alert" role="alert">⚠ ' + esc(warnings[id]) + "</p>";
           });
-          html += renderSunTide(focusDay);
         }
         html += "</div>";
         return html;
@@ -4717,7 +4591,7 @@
         } else {
           html += '<p class="small dim" style="margin:0.25rem 0 0">此瀏覽器不支援網頁錄影，無法直接匯出影片；播放與全螢幕仍可使用。</p>';
           html += helpDetails("video-export-how", "影片匯出說明",
-            '<p>想做成影片：用電腦 Chrome 開啟本頁匯出，或把「備份」匯出的照片用 iPhone 相簿「回憶」剪輯。</p>');
+            '<p>想做成影片：用電腦 Chrome 開啟本頁匯出，或把「管理」分頁匯出的照片用 iPhone 相簿「回憶」剪輯。</p>');
         }
         if (ui.videoError)
           html += '<p role="alert" class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--warn-text)">' +
@@ -5405,7 +5279,7 @@
         }
         function basePayload(photoMap, wishRows, photoTotalBytes) {
           return {
-            trip: "沖繩自駕 2027-04-12–2027-04-17（GitHub版記帳備份）",
+            trip: "沖繩自駕 2027-04-12–2027-04-17（行程與記帳備份）",
             app: "okinawa-trip-assistant-github",
             version: 4,
             exportedAt: new Date().toISOString(),
@@ -6078,7 +5952,7 @@
               ? "⚠ 備份裡有 " + parsed.summary.missingPhotos + " 張清單照片沒有檔案，對應項目會顯示照片遺失，可按「換照片」重選。"
               : "") +
             (importPhotoFailed
-              ? "⚠ 其中 " + importPhotoFailed + " 張照片存不進大容量區（空間可能不足），目前只在畫面上，關閉後可能消失，請先到「備份」看儲存容量。"
+              ? "⚠ 其中 " + importPhotoFailed + " 張照片存不進大容量區（空間可能不足），目前只在畫面上，關閉後可能消失，請先在本頁上方看儲存容量。"
               : "");
           ui.exportMsg = null;
           clearPendingExport();
@@ -6367,7 +6241,7 @@
         // untouched, so the chosen date is preserved on return.
         html += '<div class="tabs" role="tablist" aria-label="功能">';
         [["now", "現在"], ["plan", "行程"], ["map", "地圖"], ["money", "記帳"],
-         ["settle", "結算"], ["video", "影音"], ["backup", "備份"], ["info", "資訊"]].forEach(function (t) {
+         ["settle", "結算"], ["video", "影音"], ["backup", "管理"], ["info", "資訊"]].forEach(function (t) {
           html += '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (ui.tab === t[0]) + '">' + t[1] + "</button>";
         });
         html += "</div>";
@@ -6390,7 +6264,7 @@
           if (backupReminderMsg) {
             html += '<p class="backup-banner" role="status">' +
               esc(backupReminderMsg) +
-              '<span class="btnrow"><button type="button" class="btn primary" data-goto-tab="backup">去備份</button>' +
+              '<span class="btnrow"><button type="button" class="btn primary" data-goto-tab="backup">到「管理」備份</button>' +
               '<button type="button" class="btn" data-backup-reminder-dismiss="1">稍後再說</button></span></p>';
           }
         }
@@ -6405,10 +6279,10 @@
         else if (ui.tab === "video") html += renderVideo();
         else if (ui.tab === "backup") html += renderBackup();
         else html += renderInfo();
-        html += "<footer>" + saveStatusHtml() +
+        html += "<footer>" +
           helpDetails("footer-storage", "資料儲存與照片來源說明",
-            '<p>GitHub版：記帳、延誤調整、我的清單、每站「我的照片」與實際抵達／離開記錄僅存在這支手機（文字在小容量區、照片在大容量區 IndexedDB），不會同步到其他裝置，也不會上傳定位；容量、上次備份時間與完整備份 ZIP（含完整照片）都在「備份」分頁，可用「從備份還原」救回，備份檔與 MVP 版互通。</p>' +
-            '<p>每站照片為網路公開照片，點圖可放大，來源見圖下連結；「資訊」分頁圖卡取自行程 Word 檔。</p>') +
+            '<p>記帳、延誤調整、我的清單、每站「我的照片」與實際抵達／離開記錄皆存在這支手機本機（不會跨裝置同步，也不會上傳定位）；儲存容量、備份匯出與還原都在「管理」分頁。</p>' +
+            '<p>每站照片為網路公開照片，點圖可放大，來源見圖下連結；「資訊」分頁圖卡取自行程檔。</p>') +
           "</footer>";
         html += "</main>";
         html += renderOverlays();
@@ -6483,7 +6357,7 @@
         html += '<div class="wheel-block"><h4>自動定位（這一站）</h4>';
         html += '<p class="sub">判定半徑 <strong>' + radius + " 公尺</strong>；停留滿 10 分鐘記抵達，離開超過 " +
           geoExitRadiusFor(s) + " 公尺持續 5 分鐘記離開。" +
-          (store.geoEnabled ? "" : "目前自動定位關閉，可在上方卡片開啟。") + "</p>";
+          (store.geoEnabled ? "" : "目前自動定位關閉，可在「管理」分頁開啟。") + "</p>";
         if (visit && (visit.arrivedAt || visit.departedAt)) {
           html += '<p class="small" style="margin:0.5rem 0 0">實際' +
             (visit.arrivedAt ? "抵達 <strong class=\"mono\">" + jstTime(new Date(visit.arrivedAt)) + "</strong>" : "") +
@@ -6547,7 +6421,7 @@
         html += '<p class="sub">在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>';
         html += helpDetails("wish-storage", "清單與照片的儲存說明",
           '<p>按「新增」即自動儲存，不需再按儲存；清單上方會顯示「✓ 已儲存 時間」，若顯示「儲存失敗」請先匯出完整備份 ZIP。還沒按新增的文字與已選照片也會先暫存在這支手機，關閉程式重開會還原。</p>' +
-          '<p>按「加照片」可<strong>一次勾選多張照片</strong>，也可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「備份」分頁看；建議定期在「備份」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
+          '<p>按「加照片」可<strong>一次勾選多張照片</strong>，也可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「管理」分頁看；建議定期在「管理」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
           '<p><strong>iPhone 小提醒：</strong>若之前授權 Safari「限制取用照片」，點加照片時 iOS 會先跳出管理授權畫面，此時按右上角藍色「✓」會把已授權的那張照片直接送出；建議到 iPhone「設定 → App → Safari → 照片」改為「完整取用」，即可一次自由勾選多張照片，按取消也不會誤送出。</p>' +
           (wishStoragePersisted === true
             ? '<p>本機儲存保護：已啟用。</p>'
@@ -6608,7 +6482,7 @@
                 });
                 html += "</div>";
                 if (hasMissing && wishPhotoLoadOk) {
-                  html += '<p class="wish-missing-note">這支手機找不到部分照片的檔案。可能曾用不同開啟方式（其他瀏覽器／LINE 等資料不互通），或瀏覽器清除了本機照片。點「+ 加照片」可補選原圖，或到「備份」分頁「從備份還原」。</p>' +
+                  html += '<p class="wish-missing-note">這支手機找不到部分照片的檔案。可能曾用不同開啟方式（其他瀏覽器／LINE 等資料不互通），或瀏覽器清除了本機照片。點「+ 加照片」可補選原圖，或到「管理」分頁「從備份還原」。</p>' +
                     '<span class="wish-actions"><button type="button" class="wish-mini wish-photo-btn" data-wish-photo-retry="1">重新讀取照片</button></span>';
                 } else if (hasMissing && wishPhotoLoadState === "error") {
                   html += '<p class="wish-missing-note">照片暫時讀不出來，不一定遺失。按「重新讀取照片」再試；若仍失敗，請固定用同一個網址（或主畫面圖示）開啟。</p>' +
@@ -6722,22 +6596,15 @@
       function renderPlan(stops, delay) {
         var warnings = warningsFor(stops);
         var html = renderSunTide(ui.day);
-        html += '<div style="margin-top:1rem">' + renderGeoCard() + "</div>";
         var delayFromStop = delay.anchorId ? stopById(delay.anchorId)
           : stops.filter(function (s) { return s.sort === delay.fromSort; })[0];
-        html += '<section class="card delay-summary" aria-label="延誤調整摘要">';
         if (delay.offsetMin !== 0) {
-          html += "<p>目前<strong>" + (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin : "提早 " + (-delay.offsetMin)) +
+          html += '<section class="card delay-summary" aria-label="延誤調整摘要">' +
+            "<p>目前<strong>" + (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin : "提早 " + (-delay.offsetMin)) +
             " 分</strong>，離開「" + esc(delayFromStop ? delayFromStop.title : "指定行程點") +
-            '」起連鎖推算</p>';
-          html += '<button type="button" class="btn" data-delay-reset-all="1">歸零</button>';
-        } else {
-          html += '<p class="dim"><strong style="color:var(--text)">延誤調整：</strong>每站卡片右上角可調整；自動定位與「我到了／我離開了」也會記錄，後續時間連鎖推算。</p>';
-          html += helpDetails("delay-how", "延誤調整怎麼運作",
-            '<p>開啟上方自動定位後，每次開程式會間歇判定抵達／離開（不確定時跳確認），程式開著也會持續判定；每站卡片可按「我到了／我離開了」直接記錄。也可以在任一行程卡右上角按「延誤調整」，用快速按鈕或捲動選擇分鐘／實際出發時間手動調整。</p>' +
-            '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
+            '」起連鎖推算</p>' +
+            '<button type="button" class="btn" data-delay-reset-all="1">歸零</button></section>';
         }
-        html += "</section>";
 
         html += '<ol class="timeline">';
         stops.forEach(function (s, i) {
@@ -6948,13 +6815,11 @@
 
       function renderMap(stops) {
         dayMapStops = stops;
-        // Auto-location toggle lives only on 行程／地圖; 現在／記帳／
-        // 結算／影音／備份／資訊 stay free of it.
-        var html = renderGeoCard();
-        html += '<h2 style="margin-top:1rem">本日行程點位置</h2>';
+        var html = '<section class="card" aria-label="本日行程點位置">';
+        html += '<h2>本日行程點位置</h2>';
         html += '<p class="small dim" style="margin:0.25rem 0 0">編號依行程順序，點標記或下方清單看該站資訊。</p>';
         html += helpDetails("map-how", "地圖說明",
-          '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。開啟自動定位後，站點資訊會顯示距你直線距離。</p>');
+          '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。在「管理」分頁開啟自動定位後，站點資訊會顯示距你直線距離。</p>');
         var selected = null, selectedNum = 0;
         stops.forEach(function (s, i) {
           if (s.id === ui.mapSelectedId) { selected = s; selectedNum = i + 1; }
@@ -6975,6 +6840,7 @@
             (selected ? "" : " hidden") + ">" +
             (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div>";
         }
+        html += "</section>";
         html += '<ol class="map-list">';
         stops.forEach(function (s, i) {
           html += '<li class="card' + (s.id === ui.mapSelectedId ? " map-selected" : "") +
@@ -7223,14 +7089,14 @@
           " 站 · 記帳 " + store.expenses.length + " 筆 · 清單 " + checklistItemCount() +
           " 項（照片 " + checklistPhotoCount() + " 張）· 實際時間 " + actualStopCount() +
           " 站 · 我的照片 " + myPhotoCount(null) + " 張</p>";
-        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;background:var(--warn-bg);border-radius:12px;padding:0.6rem 0.75rem;line-height:1.7">匯出分兩步：先按下面的匯出按鈕產生檔案，再按出現的紅色按鈕存到手機（分享選單選「儲存到檔案」，或在新分頁存檔）。只產生檔案還不算存到手機；若分享選單打不開，畫面會改給新分頁存檔與複製備份文字兩條路。</p>';
-        html += helpDetails("backup-format", "備份內容說明",
-          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含每站判定半徑、實際抵達／離開時間、間歇判定首次發現時間、清單文字與清單照片，以及「我的照片」每張的對應站別與說明）、expenses.csv、itinerary.csv、checklist.csv、photos/ 我的照片與 checklist-photos/ 清單照片。單獨匯出的 JSON（或「複製備份文字」貼到備忘錄）同樣是完整備份，「我的照片」內嵌在檔案裡；照片多時檔案很大，保險副本建議用 ZIP。備份檔與 MVP 版、分享版互通：那兩版的備份也能在這裡還原，這裡匯出的備份也能還原到那兩版。</p>' +
-          '<p>iPhone 請按「分享／儲存備份檔」，在分享選單選「儲存到檔案」，完成後才記錄上次備份。若分享選單打不開，改按紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」（或長按選「下載連結的檔案」），回本頁按「我已確認存好了」才記錄；或按「改用複製備份文字」把完整備份貼到備忘錄，之後用下方「貼上備份文字還原」救回。取消分享不會記錄，備份提醒會保留。</p>');
+        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;background:var(--warn-bg);border-radius:12px;padding:0.6rem 0.75rem;line-height:1.7">匯出分兩步：先按「匯出完整備份 ZIP」產生檔案，再按出現的紅色按鈕存到手機（分享選單選「儲存到檔案」，或在新分頁存檔）。只產生檔案還不算存到手機。</p>';
         html += '<div class="btnrow">' +
           '<button type="button" class="btn primary" data-export="zip"' +
           (ui.exportBusy ? " disabled" : "") + ">" +
-          (ui.exportBusy ? "打包中…" : "匯出完整備份 ZIP") + "</button>" +
+          (ui.exportBusy ? "打包中…" : "匯出完整備份 ZIP") + "</button></div>";
+        html += helpDetails("backup-other-formats", "其他格式（JSON／CSV／純文字）",
+          '<p>日常備份建議直接用上方的「完整備份 ZIP」；以下格式供試算表檢視或純文字備忘錄留存：</p>' +
+          '<div class="btnrow">' +
           '<button type="button" class="btn" data-export="json"' +
           (ui.exportBusy ? " disabled" : "") + ">匯出 JSON</button>" +
           '<button type="button" class="btn" data-export="copy"' +
@@ -7242,7 +7108,10 @@
           '<button type="button" class="btn" data-export="itinerary-csv"' +
           (ui.exportBusy ? " disabled" : "") + ">行程 CSV</button>" +
           '<button type="button" class="btn" data-export="checklist-csv"' +
-          (ui.exportBusy ? " disabled" : "") + ">清單 CSV</button></div>";
+          (ui.exportBusy ? " disabled" : "") + ">清單 CSV</button></div>");
+        html += helpDetails("backup-format", "備份內容與儲存步驟說明",
+          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含判定半徑、實際抵達／離開時間、清單文字與清單照片，以及每站「我的照片」）、expenses.csv、itinerary.csv、checklist.csv 與照片檔。JSON 與備份文字同樣包含完整資料與照片，但照片多時檔案較大，保險副本仍建議使用 ZIP。</p>' +
+          '<p>iPhone 請按「分享／儲存備份檔」，在分享選單選「儲存到檔案」，完成後才記錄上次備份。若分享選單打不開，改按紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」（或長按選「下載連結的檔案」），回本頁按「我已確認存好了」才記錄；或按「複製備份文字」把完整備份貼到備忘錄，之後用下方「貼上備份文字還原」救回。</p>');
         if (ui.exportBusy)
           html += '<p class="small" style="margin:0.75rem 0 0;font-weight:700" aria-live="polite">正在產生檔案，請稍候…完成後會出現檔案名稱、大小與「分享／儲存」按鈕。</p>';
         if (ui.pendingExport && ui.pendingExport.kind !== "video")
@@ -7251,9 +7120,9 @@
         if (ui.exportMsg) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.exportMsg) + "</p>";
         html += "</section>";
         html += '<section class="card" aria-label="備份還原"><h2>從備份還原</h2>';
-        html += '<p class="small" style="margin:0.25rem 0 0;font-weight:700;color:var(--warn-text);line-height:1.7">直接選之前匯出的完整備份 ZIP（不必解壓）或備份 JSON，MVP 版、分享版的備份也可以匯入。還原會取代目前的記帳、清單與實際時間；完整備份也會還原「我的照片」。</p>';
+        html += '<p class="small" style="margin:0.25rem 0 0;font-weight:700;color:var(--warn-text);line-height:1.7">直接選先前匯出的完整備份 ZIP（不必解壓）或備份 JSON。還原會取代目前的記帳、清單與實際時間；完整備份也會還原「我的照片」。</p>';
         html += helpDetails("restore-how", "還原說明",
-          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與間歇判定首次發現時間；完整 ZIP／JSON 另外還原「我的照片」（含對應站別與說明）。行程內容以目前版本為準。還原只回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。舊版 JSON 不含照片檔案，還原時目前照片保留；備份若匯出時有照片沒包進去，還原時「我的照片」會合併保留、不刪除目前照片。</p>');
+          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
         html += '<div class="btnrow"><label class="btn" for="import-file" style="cursor:pointer">選擇備份檔（ZIP或JSON）</label></div>' +
           '<input type="file" id="import-file" accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" aria-label="備份檔（ZIP或JSON）" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
         html += helpDetails("restore-paste", "貼上備份文字還原",
@@ -7266,9 +7135,7 @@
           var ps = ui.pendingImport.summary;
           html += '<div class="geo-notice" role="alertdialog" aria-label="確認匯入覆寫">' +
             "<strong>已讀取" +
-            (ui.pendingImport.sourceApp === "mvp" ? "MVP 版備份"
-              : ui.pendingImport.sourceApp === "share" ? "分享版備份"
-              : ui.pendingImport.sourceKind === "zip" ? "完整備份 ZIP" : "備份 JSON") +
+            (ui.pendingImport.sourceKind === "zip" ? "完整備份 ZIP" : "備份 JSON") +
             (ui.pendingImport.fileName ? "：" + esc(ui.pendingImport.fileName) : "") +
             (ps.exportedAt ? "（備份時間 " + esc(fmtBackupTime(Date.parse(ps.exportedAt))) + "）" : "") +
             "</strong><ul style=\"margin:0.5rem 0 0;padding-left:1.25rem\">" +
@@ -7323,6 +7190,116 @@
           });
           html += "</ul></section>";
         }
+
+        // Geolocation control (single unified place)
+        html += renderGeoCard();
+
+        // Simulation / rehearsal mode (moved from 資訊)
+        html += '<section class="card" aria-label="模擬模式">';
+        html += '<details class="help-details sun-details" data-help-key="sim-section"' +
+          (ui.helpOpen["sim-section"] ? " open" : "") +
+          '><summary><h2>模擬模式（出發前演練）</h2>' +
+          (ui.simEnabled ? '<span class="sim-on">模擬中</span>' : "") + "</summary>";
+        html += '<p class="small dim" style="margin:0.4rem 0 0">出發前演練用；模擬記錄只存記憶體，與真實記錄完全分開。</p>';
+        html += helpDetails("sim-how", "模擬演練說明",
+          '<p>設定假想的日本時間後，「現在」頁與每站的「我到了／我離開了」按鈕會解鎖，延誤調整、略過此站與遲到紅字警示都能實際操作。' +
+          '<strong>模擬記錄與真實記錄完全分開</strong>，重新整理頁面即清除；模擬中記帳、清單、照片、匯入與定位設定會暫停寫入。</p>');
+        html += '<label class="field">假想日本時間<input class="input" type="datetime-local" id="sim-datetime" value="' +
+          esc(ui.simInput) + '" aria-label="模擬日本時間"></label>';
+        html += '<div class="btnrow">' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-13T10:00">4/13 10:00 古宇利</button>' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-14T14:35">4/14 14:35 玻璃船前</button>' +
+          '<button type="button" class="btn" data-sim-preset="2027-04-16T09:30">4/16 09:30 首里城</button></div>';
+        html += '<div class="btnrow">' +
+          (ui.simEnabled
+            ? '<button type="button" class="btn primary" data-sim-start="1">套用上方時間重新演練</button>' +
+              '<button type="button" class="btn warn-btn" data-sim-exit="1">結束模擬，回到真實時間</button>' +
+              '<button type="button" class="btn" data-sim-clear="1">清除模擬記錄並重設計時</button>'
+            : '<button type="button" class="btn primary" data-sim-start="1">啟用模擬並到「現在」頁</button>') +
+          "</div>";
+        if (ui.simNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.simNotice) + "</p>";
+        if (ui.simEnabled) {
+          var simCount = Object.keys(ui.simVisits).length;
+          html += '<p class="small dim" style="margin:0.5rem 0 0">目前模擬時間 ' +
+            esc(effectiveTodayStr()) + " " + jstTime(new Date(nowMs())) +
+            "，模擬抵達／離開記錄 " + simCount + " 站。</p>";
+        }
+        html += "</details></section>";
+
+        // One-tap reset (moved from 資訊)
+        var rc = resetCounts();
+        html += '<section class="card" aria-label="一鍵恢復原狀"><h2>一鍵恢復原狀</h2>';
+        html += helpDetails("reset-how", "恢復範圍說明",
+          '<p>在一般模式按了「我到了／我離開了」、延誤順延或略過站點，不必逐站清除，在這裡一鍵回到原定行程。行程內容（站點、時間、MapCode、電話）與每站「我的照片」（目前 ' +
+          rc.myPhotos + ' 張）永遠保留。</p>');
+        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" aria-live="polite">目前狀態：' +
+          rc.visits + " 站有實際抵達／離開記錄、" + rc.delayDays + " 天有延誤、" +
+          rc.skipped + " 站被略過；清單 " + rc.wishlist + " 項、記帳 " +
+          rc.expenses + " 筆。</p>";
+        html += '<div class="btnrow" style="flex-direction:column;align-items:stretch">' +
+          '<button type="button" class="btn primary" data-reset-trip="1">一鍵恢復行程時間原狀（保留清單・記帳・照片）</button>' +
+          '<button type="button" class="btn danger" data-reset-all="1">全部重置（含清單與記帳，照片保留）</button></div>';
+        if (ui.resetNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">✓ ' + esc(ui.resetNotice) + "</p>";
+        if (resetUndoSnapshot)
+          html += '<div class="btnrow"><button type="button" class="btn" data-reset-undo="1">復原上次「恢復行程時間原狀」前的記錄（本次開啟期間有效）</button></div>';
+        var resetScope = ui.resetConfirmTrip ? "schedule"
+          : ui.resetConfirmFull ? "all" : null;
+        if (resetScope) {
+          var scheduleLines = [
+            "清除全部站點的實際抵達／離開記錄（目前 " + rc.visits + " 站有記錄）",
+            "清除全部延誤順延（目前 " + rc.delayDays + " 天有延誤），行程時間回到原定",
+            "取消全部「略過此站」（目前 " + rc.skipped + " 站）",
+            "清除自動定位的首次發現／最後在範圍內與待確認提示，並結束模擬模式"
+          ];
+          html += '<div class="geo-notice" role="alertdialog" aria-label="' +
+            (resetScope === "schedule" ? "恢復行程時間原狀？" : "全部重置？") + '">';
+          if (ui.resetStep === 1) {
+            html += "<strong>" + (resetScope === "schedule"
+              ? "恢復行程時間原狀？" : "全部重置？") + "</strong><p style=\"margin:0.5rem 0 0\">將會：</p><ul style=\"margin:0.25rem 0 0;padding-left:1.25rem\">";
+            scheduleLines.forEach(function (l) { html += "<li>" + esc(l) + "</li>"; });
+            if (resetScope === "all") {
+              html += "<li><strong>另外刪除全部「我的清單」項目（目前 " + rc.wishlist +
+                " 項，含清單附的照片）</strong></li>";
+              html += "<li><strong>另外刪除全部記帳（目前 " + rc.expenses + " 筆）</strong></li>";
+            }
+            html += "</ul><p style=\"margin:0.5rem 0 0\">" + (resetScope === "schedule"
+              ? "保留：我的清單、記帳、每站照片、行程內容。"
+              : "保留：每站「我的照片」與行程內容；清單附的照片會隨清單項目一起刪除。") + "</p>";
+            html += '<p style="margin:0.5rem 0 0;font-weight:700">' + (resetScope === "schedule"
+              ? "清除後，本次開啟期間可在本頁按「復原」把記錄放回來；關閉程式後就無法復原。若這些是真實旅程記錄，請先在上方「備份匯出」匯出備份再清除。"
+              : "全部重置無法復原。若這些是真實旅程記錄，請先在上方「備份匯出」匯出備份再清除。") + "</p>";
+            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
+              '<button type="button" class="btn danger" data-reset-next="1">我了解，繼續</button></div>';
+          } else {
+            html += "<strong>最後確認</strong><p style=\"margin:0.5rem 0 0\">" +
+              (resetScope === "schedule"
+                ? "確定要清除 " + rc.visits + " 站實際抵達／離開、" + rc.delayDays +
+                  " 天延誤與 " + rc.skipped + " 站略過標記，回到原定行程時間嗎？清單、記帳與照片保留。清除後本次開啟期間可復原。"
+                : "確定要全部重置嗎？除了行程時間記錄，還會刪除清單 " + rc.wishlist +
+                  " 項與記帳 " + rc.expenses + " 筆（每站照片保留）。此動作無法復原。") + "</p>";
+            html += '<div class="btnrow"><button type="button" class="btn primary" data-reset-cancel="1">取消，不清除</button>' +
+              '<button type="button" class="btn warn-btn" data-reset-confirm="1">' +
+              (resetScope === "schedule" ? "確定恢復原狀" : "確定全部重置") + "</button></div>";
+          }
+          html += "</div>";
+        }
+        html += "</section>";
+
+        // App install & safety notes (moved from 資訊)
+        html += '<section class="card" aria-label="使用與安全說明"><h2>使用與安全說明</h2>';
+        html += helpDetails("home-screen-steps", "放到主畫面與離線使用說明",
+          '<ol class="info-list">' +
+          '<li>用 iPhone Safari 開啟本頁網址。</li>' +
+          '<li>點下方「分享」按鈕，選「加入主畫面」。</li>' +
+          '<li>名稱改成「沖繩行程」，點「加入」。</li>' +
+          '<li>之後點主畫面圖示開啟；資料存在這支手機，完全關閉重開仍在。</li>' +
+          "</ol>" +
+          '<p>離線：第一次連網開啟後，程式會把行程、照片與圖卡快取到手機，之後沒網路也能開啟（地圖底圖與匯率更新需要網路，離線時顯示快取或內建參考值）。請勿清除 Safari 網站資料，清除後本機清單、記帳與照片會消失；請定期在本頁匯出完整備份 ZIP 當保險。兩支手機的資料不互相同步，各存各的。</p>');
+        html += helpDetails("sensitive-how", "敏感資料警示說明",
+          '<p>在「我的清單」（含照片說明）、清單編輯與記帳備註輸入文字時，程式會檢查是否像 Email、電話、護照／身分證字號、信用卡號、訂位／預約代號，或敏感關鍵字旁邊的代碼；偵測到會跳出警示，你可以取消回去修改，或仍要儲存。價格、時間、MapCode 等一般旅遊數字不會觸發。</p>' +
+          '<p>提醒：偵測是格式比對，可能誤判也可能漏掉，照片裡的文字更偵測不到。訂位代號、護照、電話、Email 等請不要存進本程式，改存 iPhone「備忘錄」上鎖或 Apple Wallet。</p>');
+        html += "</section>";
+
         html += "</div>";
         return html;
       }
@@ -7352,8 +7329,8 @@
         html += '<p class="amount mono" style="font-family:var(--font-round);font-size:1.9rem;font-weight:900;margin:0.35rem 0 0">' +
           jpy(grandTotal) + "</p>";
         html += '<p class="small dim" style="margin:0.25rem 0 0">' +
-          esc(expensesTwdText(store.expenses).trim()) + " · 共 " +
-          store.expenses.length + " 筆 · 我的照片 " + myPhotoCount(null) + " 張</p>";
+          (expensesTwdText(store.expenses).trim() ? esc(expensesTwdText(store.expenses).trim()) + " · " : "") +
+          "共 " + store.expenses.length + " 筆記帳</p>";
         var grandCats = catRows(store.expenses);
         if (grandCats.length) html += rowsHtml(grandCats);
         html += "</section>";
@@ -7365,7 +7342,6 @@
         DAYS.forEach(function (d, di) {
           var list = store.expenses.filter(function (e) { return e.day === d.day; });
           var sum = daySums[di];
-          var delay = (store.delays && store.delays[d.day]) || { offsetMin: 0 };
           html += '<section class="card" aria-label="' + esc(d.short) + '結算">';
           html += '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.75rem">' +
             "<h2>" + esc(d.short) + "（" + esc(d.label) + "）</h2>" +
@@ -7373,10 +7349,7 @@
             esc(expensesTwdText(list)) + "</p></div>";
           html += '<div class="settle-bar" aria-hidden="true"><span style="display:block;height:100%;width:' +
             Math.round(sum / maxDay * 100) + '%"></span></div>';
-          html += '<p class="small dim" style="margin:0.5rem 0 0">' + list.length +
-            " 筆記帳 · 我的照片 " + myPhotoCount(d.day) + " 張 · " +
-            (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin + " 分"
-              : delay.offsetMin < 0 ? "提早 " + (-delay.offsetMin) + " 分" : "無延誤") + "</p>";
+          html += '<p class="small dim" style="margin:0.5rem 0 0">共 ' + list.length + " 筆記帳</p>";
           if (!list.length) {
             html += '<p class="small dim" style="margin:0.5rem 0 0">這天還沒有記帳。</p>';
           } else {
@@ -7416,8 +7389,6 @@
           esc(expensesTwdText(store.expenses)) + "</p>" +
           '<p class="small dim" style="margin:0">現金 ' + jpy(grandPay["現金"]) + "・刷卡 " + jpy(grandPay["刷卡"]) + "</p></div>";
         html += "</section>";
-        html += '<div class="btnrow"><button type="button" class="btn" data-goto-tab="settle">看結算（每日／分類）</button>' +
-          '<button type="button" class="btn" data-goto-tab="backup">備份與儲存容量</button></div>';
 
         // Add / edit expense
         var editing = ui.editingExpenseId != null;
@@ -7491,7 +7462,7 @@
         html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐" value="' + esc(ui.expNote) + '"></label>';
         html += '<p class="small dim" style="margin:0.25rem 0 0">備註請勿寫訂位代號、護照、電話等敏感資料。</p>';
         if (ui.moneyError) html += '<p class="error">' + esc(ui.moneyError) + "</p>";
-        html += saveStatusHtml();
+        html += saveStatusHtml("記帳");
         html += '<button type="button" class="btn primary full-btn" id="add-expense">' +
           (editing ? "儲存修改" : "記帳") + "</button>";
         if (editing) html += '<button type="button" class="btn full-btn" id="cancel-edit-expense">取消編輯</button>';
@@ -7517,15 +7488,6 @@
               '" aria-label="編輯記帳 ' + e.amountJpy + ' 日圓" style="padding:0.25rem 0.75rem">編輯</button>' +
               '<button type="button" class="btn danger" data-del-expense="' + e.id +
               '" aria-label="刪除記帳 ' + e.amountJpy + ' 日圓" style="padding:0.25rem 0.75rem">刪除</button></span></li>';
-          });
-          html += "</ul>";
-        }
-        var withSpend = stops.filter(function (s) { return stopTotal(s.id) > 0; });
-        if (withSpend.length) {
-          html += '<h3 style="margin-top:1rem">各行程點花費</h3><ul class="per-stop">';
-          withSpend.forEach(function (s) {
-            html += "<li><span>" + esc(s.title) + '</span><span class="mono" style="font-weight:600">' +
-              jpy(stopTotal(s.id)) + esc(expensesTwdText(store.expenses.filter(function (e) { return e.stopId === s.id; }))) + "</span></li>";
           });
           html += "</ul>";
         }
@@ -7557,7 +7519,7 @@
           '<button type="button" class="btn" id="set-manual">設定</button></div>';
         html += helpDetails("money-storage", "記帳儲存與匯率說明",
           '<p>匯率會在每次點「記帳」分頁時自動更新，不需要另外按更新；連不上匯率來源時沿用上次匯率，再點一次「記帳」會自動重試。設定手動匯率後以手動匯率優先，自動更新不會覆蓋，按「改用自動匯率」才恢復自動更新。</p>' +
-          '<p>記帳僅存在這支手機，不會同步；每筆鎖定記帳當下匯率，台幣合計以鎖定匯率計算。換手機或清除瀏覽資料前，請先到「備份」分頁匯出完整備份 ZIP，之後可在同一分頁「從備份還原」救回。</p>');
+          '<p>記帳僅存在這支手機，不會同步；每筆鎖定記帳當下匯率，台幣合計以鎖定匯率計算。換手機或清除瀏覽資料前，請先到「管理」分頁匯出完整備份 ZIP，之後可在同一分頁「從備份還原」救回。</p>');
         html += "</section>";
 
         html += "</div>";
@@ -8044,7 +8006,7 @@
             ui.wishDraftList[key] = [];
             saveDrafts();
             ui.wishError = savedOk ? null
-              : "文字儲存失敗：項目先顯示在畫面上，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+              : "文字儲存失敗：項目先顯示在畫面上，但關閉後可能消失。請到「管理」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
             ui.wishNotice = savedOk
               ? (cleanIds.length > 1
                   ? "已加入清單並儲存（合併為 1 筆項目、附 " + cleanIds.length + " 張照片，點任一照片可放大切換）。"
@@ -8085,7 +8047,7 @@
             }).catch(function () {
               ui.wishPhotoBusy = false;
               ui.wishNotice = null;
-              ui.wishError = "照片存不進這支手機的大容量區（空間可能不足），項目尚未加入、照片草稿還在。請到「備份」看儲存容量，先匯出完整備份 ZIP或刪掉不需要的照片，再按「新增」。";
+              ui.wishError = "照片存不進這支手機的大容量區（空間可能不足），項目尚未加入、照片草稿還在。請到「管理」分頁看儲存容量，先匯出完整備份 ZIP 或刪掉不需要的照片，再按「新增」。";
               render();
             });
           }, '[data-wish-input="' + catKey + '"]');
@@ -8870,7 +8832,7 @@
             // Keep the typed values so nothing is silently lost.
             ui.expAmount = savedAmount;
             ui.expNote = savedNote;
-            ui.moneyError = "儲存失敗：這筆先顯示在明細中，但關閉後可能消失。請到「備份」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+            ui.moneyError = "儲存失敗：這筆先顯示在明細中，但關閉後可能消失。請到「管理」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
           }
           saveDrafts();
           render();
