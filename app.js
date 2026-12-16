@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.0";
+      var APP_VERSION = "v2.0.1";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -13,10 +13,10 @@
             '<div class="btnrow"><button type="button" class="btn primary" onclick="location.reload()">重新載入</button></div>' +
             '</section></main>';
         }
-        fetch("./itinerary.json", { cache: "no-cache", credentials: "same-origin" })
+        (function () { var o = { cache: "no-cache", credentials: "same-origin" }; if (typeof AbortController !== "undefined") { var c = new AbortController(); o.signal = c.signal; setTimeout(function () { c.abort(); }, 8000); } return fetch("./itinerary.json", o); })()
           .then(function (res) {
             var ct = (res.headers && res.headers.get("content-type")) || "";
-            if (!res.ok || res.redirected || (ct && ct.indexOf("json") < 0 && ct.indexOf("text/plain") < 0))
+            if (!res.ok || (ct && ct.indexOf("html") >= 0))
               throw new Error("HTTP " + res.status);
             return res.json();
           })
@@ -6082,7 +6082,7 @@
         return '<figure class="photo' + (expanded ? " expanded" : "") + '">' +
           '<button type="button" data-photo="' + esc(key) + '" data-small="' + (small ? "1" : "") + '"' +
           ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
-          '<img src="assets/photos/' + esc(key) + '.jpg" alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="this.closest('figure').classList.add('photo-missing')">' +
+          '<img src="assets/photos/' + esc(key) + '.jpg" alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
           "</button>" +
           "<figcaption>" + esc(p.caption) + " · 照片來源：" +
           '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +
