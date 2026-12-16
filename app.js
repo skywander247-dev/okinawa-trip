@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.2";
+      var APP_VERSION = "v2.3";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -1843,6 +1843,8 @@
         html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem">' +
           "<h2>儲存容量</h2>" +
           '<button type="button" class="btn" data-storage-refresh="1">重新量測</button></div>';
+        if (ui.storageMsg)
+          html += '<p class="small" style="font-weight:700;color:var(--accent);margin:0.45rem 0 0" role="status">' + esc(ui.storageMsg) + "</p>";
         if (reminder) {
           html += '<p class="storage-alert" role="alert">' + esc(reminder) + "</p>";
         } else if (last) {
@@ -1908,8 +1910,6 @@
           "<p>若資料異常，請截圖這一區給維護者。</p>");
         html += helpDetails("photo-where", "照片存在哪裡？",
           '<p>照片本體存在這支手機的 IndexedDB 大容量區（只存一份、壓縮至最長邊 1280px，避免佔滿瀏覽器空間觸發自動清除），localStorage 小容量區只放文字（清單、記帳、記錄）。儲存保護由程式自動向瀏覽器申請，不需要另外按按鈕；未核准也不影響使用（Safari 常依使用頻率決定）。匯出備份 ZIP 存到手機檔案或雲端，則是程式之外的保險，照片越多越要定期匯出。</p>');
-        if (ui.storageMsg)
-          html += '<p class="small" style="font-weight:700;margin:0.5rem 0 0" role="status">' + esc(ui.storageMsg) + "</p>";
         html += "</section>";
         return html;
       }
