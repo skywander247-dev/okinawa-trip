@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.4 — Root Service Worker
-var CACHE = "okinawa-github-v2.4";
+// Okinawa Trip Assistant v2.5 — Root Service Worker
+var CACHE = "okinawa-github-v2.5";
 var CORE = [
   "./",
   "./index.html",
@@ -45,18 +45,22 @@ self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") return;
   var url = new URL(event.request.url);
 
-  // Cache Wikimedia Commons stop photos (cache-first) so viewed photos work offline
+  // Cache Wikimedia Commons stop photos via CORS (never cache opaque responses,
+  // which cause browsers to pad storage.estimate() by several MB per entry)
   if (url.hostname === "upload.wikimedia.org") {
     event.respondWith(
       caches.match(event.request).then(function (hit) {
-        if (hit) return hit;
-        return fetch(event.request).then(function (res) {
-          if (res && (res.ok || res.type === "opaque")) {
+        if (hit && hit.type !== "opaque") return hit;
+        var corsReq = new Request(event.request.url, { mode: "cors", credentials: "omit" });
+        return fetch(corsReq).then(function (res) {
+          if (res && res.ok && res.type === "cors") {
             var copy = res.clone();
             caches.open(CACHE).then(function (c) { c.put(event.request, copy); });
           }
           return res;
-        }).catch(function () { return hit; });
+        }).catch(function () {
+          return fetch(event.request).catch(function () { return hit; });
+        });
       })
     );
     return;

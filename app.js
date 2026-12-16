@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.4";
+      var APP_VERSION = "v2.5";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -1292,7 +1292,7 @@
       var wishPhotoInput = null;
       var wishStoragePersisted = null; // null = unknown yet
       var photoMigration = { pending: 0, done: false, error: false };
-      var storageEstimate = { usage: null, quota: null, at: 0, error: false, loading: false };
+      var storageEstimate = { usage: null, quota: null, at: 0, error: false, loading: false, cacheBytes: null, cacheCount: 0, cacheNamedCount: 0 };
       // Last-backup record, same shape as the MVP version's LastBackup.
       var storageMeta = { lastBackup: null, photoMigratedAt: null };
       try {
@@ -1736,18 +1736,110 @@
         return wishPhotoLoadPromise;
       }
       // --- capacity ---
+      function measureCacheStorage() {
+        try {
+          if (!window.caches || !window.caches.keys)
+            return Promise.resolve({ bytes: null, count: 0, namedCount: 0 });
+          return window.caches.keys().then(function (names) {
+            var targetNames = (names || []).filter(function (n) {
+              return n.indexOf("okinawa-") === 0;
+            });
+            var totalBytes = 0, totalEntries = 0;
+            var chain = Promise.resolve();
+            targetNames.forEach(function (name) {
+              chain = chain.then(function () {
+                return window.caches.open(name).then(function (cache) {
+                  return cache.keys().then(function (reqs) {
+                    totalEntries += reqs.length;
+                    var inner = Promise.resolve();
+                    reqs.forEach(function (req) {
+                      inner = inner.then(function () {
+                        return cache.match(req).then(function (res) {
+                          if (!res || res.type === "opaque") return null;
+                          return res.clone().blob().then(function (b) {
+                            totalBytes += b.size || 0;
+                          }).catch(function () {});
+                        }).catch(function () {});
+                      });
+                    });
+                    return inner;
+                  });
+                }).catch(function () {});
+              });
+            });
+            return chain.then(function () {
+              return { bytes: totalBytes, count: totalEntries, namedCount: targetNames.length };
+            });
+          }).catch(function () {
+            return { bytes: null, count: 0, namedCount: 0 };
+          });
+        } catch (e) {
+          return Promise.resolve({ bytes: null, count: 0, namedCount: 0 });
+        }
+      }
+      function purgeOrphansAndCaches() {
+        var referenced = referencedPhotoIds();
+        var orphanIds = Object.keys(wishPhotoCache).filter(function (pid) {
+          return !referenced[pid] && pid.indexOf("draft|") !== 0;
+        });
+        var idbTask = wishPhotoIdb("readwrite", function (os) {
+          return os.getAllKeys ? os.getAllKeys() : null;
+        }).then(function (keys) {
+          if (!Array.isArray(keys)) {
+            orphanIds.forEach(function (pid) { wishPhotoDelete(pid); });
+            return orphanIds.length;
+          }
+          var dbOrphans = keys.filter(function (k) {
+            var pid = String(k);
+            return !referenced[pid] && pid.indexOf("draft|") !== 0;
+          });
+          dbOrphans.forEach(function (pid) { wishPhotoDelete(pid); });
+          return dbOrphans.length;
+        }).catch(function () {
+          orphanIds.forEach(function (pid) { wishPhotoDelete(pid); });
+          return orphanIds.length;
+        });
+        var cacheTask = (function () {
+          try {
+            if (!window.caches || !window.caches.keys) return Promise.resolve(0);
+            return window.caches.keys().then(function (names) {
+              var targets = (names || []).filter(function (n) {
+                return n.indexOf("okinawa-") === 0;
+              });
+              return Promise.all(targets.map(function (n) {
+                return window.caches.delete(n).catch(function () {});
+              })).then(function () { return targets.length; });
+            }).catch(function () { return 0; });
+          } catch (e) { return Promise.resolve(0); }
+        })();
+        return Promise.all([idbTask, cacheTask]).then(function (res) {
+          storageEstimate.at = 0;
+          return refreshStorageEstimate(false).then(function () {
+            return { orphanCount: res[0], cacheCount: res[1] };
+          });
+        });
+      }
       function refreshStorageEstimate(rerender) {
         if (storageEstimate.loading) return Promise.resolve(storageEstimate);
-        if (!navigator.storage || !navigator.storage.estimate) {
-          storageEstimate.error = true;
-          storageEstimate.at = Date.now();
-          return Promise.resolve(storageEstimate);
-        }
         storageEstimate.loading = true;
-        return navigator.storage.estimate().then(function (est) {
-          storageEstimate.usage = typeof est.usage === "number" ? est.usage : null;
-          storageEstimate.quota = typeof est.quota === "number" ? est.quota : null;
-          storageEstimate.error = storageEstimate.usage == null;
+        var estP = (navigator.storage && navigator.storage.estimate)
+          ? navigator.storage.estimate().catch(function () { return null; })
+          : Promise.resolve(null);
+        return Promise.all([estP, measureCacheStorage()]).then(function (pair) {
+          var est = pair[0];
+          var cStat = pair[1];
+          if (est && typeof est.usage === "number") {
+            storageEstimate.usage = est.usage;
+            storageEstimate.quota = typeof est.quota === "number" ? est.quota : null;
+            storageEstimate.error = false;
+          } else {
+            storageEstimate.usage = null;
+            storageEstimate.quota = null;
+            storageEstimate.error = true;
+          }
+          storageEstimate.cacheBytes = cStat.bytes;
+          storageEstimate.cacheCount = cStat.count;
+          storageEstimate.cacheNamedCount = cStat.namedCount;
           storageEstimate.at = Date.now();
           storageEstimate.loading = false;
           if (rerender && ui.tab === "backup") {
@@ -1765,16 +1857,20 @@
       }
       function storageStats() {
         var referenced = referencedPhotoIds();
-        var photoCount = 0, photoTotal = 0, draftCount = 0, draftTotal = 0, missing = 0;
+        var photoCount = 0, photoTotal = 0, draftCount = 0, draftTotal = 0, orphanCount = 0, orphanTotal = 0, missing = 0;
         Object.keys(referenced).forEach(function (pid) {
           var ph = wishPhotoCache[pid];
           if (ph) { photoCount++; photoTotal += photoBytes(ph); }
           else missing++;
         });
         Object.keys(wishPhotoCache).forEach(function (pid) {
-          if (pid.indexOf("draft|") === 0 && !referenced[pid]) {
+          if (referenced[pid]) return;
+          if (pid.indexOf("draft|") === 0) {
             draftCount++;
             draftTotal += photoBytes(wishPhotoCache[pid]);
+          } else {
+            orphanCount++;
+            orphanTotal += photoBytes(wishPhotoCache[pid]);
           }
         });
         var textBytes = 0;
@@ -1789,6 +1885,7 @@
           myPhotos: myPhotoCount(null),
           checklistPhotos: checklistPhotoCount(),
           draftCount: draftCount, draftBytes: draftTotal,
+          orphanCount: orphanCount, orphanBytes: orphanTotal,
           missing: missing, textBytes: textBytes,
           legacyBytes: legacyPhotoBackupBytes()
         };
@@ -1901,10 +1998,13 @@
           "<li>這支手機的照片（IndexedDB 大容量區）：" + st.photoCount + " 張，約 " +
           fmtBytes(st.photoBytes) +
           (st.draftCount ? "；暫存草稿照片 " + st.draftCount + " 張，約 " + fmtBytes(st.draftBytes) : "") +
+          (st.orphanCount ? "；待回收未引用檔 " + st.orphanCount + " 張，約 " + fmtBytes(st.orphanBytes) : "") +
           "</li>" +
           "<li>文字資料（localStorage 小容量區，不含照片）：約 " + fmtBytes(st.textBytes) + "</li>" +
+          "<li>離線程式與景點快取（Cache API）：" +
+          (est.cacheBytes != null ? (est.cacheCount + " 筆，約 " + fmtBytes(est.cacheBytes)) : "量測中…") + "</li>" +
           (est.usage != null && est.quota
-            ? "<li>瀏覽器估計這支手機已用 " + fmtBytes(est.usage) + " / 可用約 " +
+            ? "<li>同網域整體估算（含離線快取、瀏覽器回收延遲與同網域其他網頁）：已用 " + fmtBytes(est.usage) + " / 可用約 " +
               fmtBytes(est.quota) + "（" + pct.toFixed(1) + "%）" +
               (wishStoragePersisted === true
                 ? " · 已要求系統保留，不易被自動清除"
@@ -1939,6 +2039,8 @@
           "；系統儲存保護：" +
           (wishStoragePersisted === true ? "已核准" : wishStoragePersisted === false ? "未核准" : "未知") + "</li>" +
           "</ul>" +
+          "<p>註：刪除照片後 iOS Safari 資料庫空間採背景延遲回收，同網域估算值可能需數分鐘或重開後才下降；只要上方 IndexedDB 照片張數已歸零即代表刪除成功。</p>" +
+          '<div class="btnrow" style="margin-top:0.5rem"><button type="button" class="btn" data-storage-purge="1">清理孤兒檔與離線快取</button></div>' +
           "<p>若資料異常，請截圖這一區給維護者。</p>");
         html += helpDetails("photo-where", "照片存在哪裡？",
           '<p>照片本體存在這支手機的 IndexedDB 大容量區（只存一份、壓縮至最長邊 1280px，避免佔滿瀏覽器空間觸發自動清除），localStorage 小容量區只放文字（清單、記帳、記錄）。儲存保護由程式自動向瀏覽器申請，不需要另外按按鈕；未核准也不影響使用（Safari 常依使用頻率決定）。匯出備份 ZIP 存到手機檔案或雲端，則是程式之外的保險，照片越多越要定期匯出。</p>');
@@ -4574,7 +4676,7 @@
         html += "</select></label></div>";
         if (slide) {
           html += '<div class="review-player" id="review-player">' +
-            '<img src="' + esc(slide.src) + '"' + (slide.fallbackSrc ? (' data-fb="' + esc(slide.fallbackSrc) + '" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb)this.src=this.dataset.fb;"') : "") + ' alt="' + esc(slide.title) + '" />' +
+            '<img src="' + esc(slide.src) + '"' + (slide.src.indexOf("https://upload.wikimedia.org/") === 0 ? ' crossorigin="anonymous"' : '') + (slide.fallbackSrc ? (' data-fb="' + esc(slide.fallbackSrc) + '" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb)this.src=this.dataset.fb;"') : "") + ' alt="' + esc(slide.title) + '" />' +
             '<div class="review-caption"><p class="review-title">' + esc(slide.title) +
             '</p><p class="review-sub">' + esc(slide.sub) + "</p></div>" +
             '<span class="review-count mono">' + (ui.reviewIndex + 1) + "/" +
@@ -6169,7 +6271,7 @@
         return '<figure class="photo' + (expanded ? " expanded" : "") + '">' +
           '<button type="button" data-photo="' + esc(key) + '" data-small="' + (small ? "1" : "") + '"' +
           ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
-          '<img src="' + esc(imgSrc) + '"' + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
+          '<img src="' + esc(imgSrc) + '"' + (imgSrc.indexOf("https://upload.wikimedia.org/") === 0 ? ' crossorigin="anonymous"' : '') + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
           "</button>" +
           "<figcaption>" + esc(p.caption) + " · 照片來源：" +
           '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +
@@ -8566,10 +8668,21 @@
             refreshStorageEstimate(false).then(function () {
               ui.storageMsg = storageEstimate.error
                 ? "這個瀏覽器不提供總容量查詢，已更新本程式自己的用量計算。"
-                : "容量已更新：" + fmtDateTime(Date.now()) + "。";
+                : "容量已更新：" + fmtDateTime(Date.now()) + "（若剛刪照片，系統背景回收可能稍後才反映在整體估算）。";
               render();
             });
             if (!wishPhotoLoadOk) loadWishPhotos(true);
+          });
+        });
+        app.querySelectorAll("[data-storage-purge]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.storageMsg = "正在清理孤兒檔與離線快取…";
+            render();
+            purgeOrphansAndCaches().then(function (res) {
+              ui.storageMsg = "清理完成（清除孤兒檔 " + res.orphanCount + " 筆、離線快取 " + res.cacheCount +
+                " 組；你的清單、記帳與有效照片皆完整保留）。";
+              render();
+            });
           });
         });
 
