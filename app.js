@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.11";
+      var APP_VERSION = "v2.12";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -465,7 +465,9 @@
         if (obj.skipped && typeof obj.skipped === "object" && !Array.isArray(obj.skipped)) {
           Object.keys(obj.skipped).forEach(function (sid) {
             var stop = stopById(legacyStopId(sid) || sid);
-            if (stop && !stop.anchored && obj.skipped[sid]) skipped[stop.id] = true;
+            var v = stop ? visits[stop.id] : null;
+            if (stop && !stop.anchored && obj.skipped[sid] && !(v && (v.arrivedAt || v.departedAt)))
+              skipped[stop.id] = true;
           });
         }
         obj.skipped = skipped;
@@ -1046,6 +1048,16 @@
       }
       function isSkipped(stop) {
         return !!(ui.simEnabled ? ui.simSkipped[stop.id] : store.skipped[stop.id]);
+      }
+      function hasVisitRecord(stop) {
+        if (!stop) return false;
+        var v = visitOf(stop);
+        return !!(v && (v.arrivedAt || v.departedAt));
+      }
+      function canSkipStop(stop) {
+        if (!stop || stop.anchored) return false;
+        if (hasVisitRecord(stop)) return false;
+        return true;
       }
       // Actual arrival/departure minutes (JST) for a stop, from the
       // check-in records (simulation records stay separate).
@@ -3594,7 +3606,7 @@
           html += '<p class="visit-hint" aria-live="polite">已完成：' +
             (v.arrivedAt ? jstTime(new Date(v.arrivedAt)) + " 抵達 · " : "未記錄抵達 · ") +
             jstTime(new Date(v.departedAt)) + " 離開" +
-            '<span class="dim">（改時間或清除在「延誤調整」面板）</span></p>';
+            '<span class="dim">（改時間或清除在「行程」分頁卡片上）</span></p>';
         } else {
           var isDeparture = !!(v && v.arrivedAt);
           var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
@@ -3630,12 +3642,7 @@
         var hintHtml = "";
         if (skipped) {
           hintHtml = '<p class="visit-hint">已略過此站，後續已提早；按「取消略過」恢復後才能打卡。</p>';
-        } else if (v && v.departedAt) {
-          hintHtml = '<p class="visit-hint" aria-live="polite">已完成：' +
-            (v.arrivedAt ? jstTime(new Date(v.arrivedAt)) + " 抵達 · " : "未記錄抵達 · ") +
-            jstTime(new Date(v.departedAt)) + " 離開" +
-            '<span class="dim">（改時間或清除在「延誤調整」面板）</span></p>';
-        } else {
+        } else if (!(v && v.departedAt)) {
           var isDeparture = !!(v && v.arrivedAt);
           var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
           var confirming = ui.visitConfirmId === s.id && !isToday;
@@ -3656,14 +3663,16 @@
             hintHtml = '<p class="visit-hint">定位首次發現 ' + jstTime(new Date(track.enteredAt)) +
               "，按「我到了」以此為抵達時間；或等滿 10 分鐘自動確認。</p>";
           else if (isDeparture)
-            hintHtml = '<p class="visit-hint">實際抵達 ' + jstTime(new Date(v.arrivedAt)) + "；離開時按一下。</p>";
+            hintHtml = '<p class="visit-hint">離開時按一下「我離開了」。</p>';
         }
         html += '<a class="btn stop-act-nav" href="' + esc(navUrl(s)) +
           '" target="_blank" rel="noopener noreferrer" aria-label="Google 導航到此站：' + esc(s.title) + '">Google 導航</a>';
-        html += '<button type="button" class="btn stop-act-skip' + (skipped ? " warn-btn" : "") +
-          '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
-          '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
-          (skipped ? "取消略過" : "略過") + "</button>";
+        if (skipped || canSkipStop(s)) {
+          html += '<button type="button" class="btn stop-act-skip' + (skipped ? " warn-btn" : "") +
+            '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
+            '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
+            (skipped ? "取消略過" : "略過") + "</button>";
+        }
         if (hintHtml) html += hintHtml;
         html += "</div>";
         return html;
@@ -6671,7 +6680,9 @@
             (sv.arrivedAt ? "抵達 " + jstTime(new Date(sv.arrivedAt)) : "") +
             (sv.arrivedAt && sv.departedAt ? "・" : "") +
             (sv.departedAt ? "離開 " + jstTime(new Date(sv.departedAt)) : "") +
-            '</span><span class="v-src">模擬記錄，不寫入真實資料</span></div>';
+            '</span><span class="v-src">模擬記錄，不寫入真實資料</span>' +
+            '<button type="button" class="visit-mini danger" data-visit-clear="' + esc(s.id) +
+            '" aria-label="清除模擬抵達離開記錄：' + esc(s.title) + '">清除</button></div>';
         }
         var v = geoVisit(s.id);
         var track = store.geoTrack;
@@ -8082,6 +8093,7 @@
             var map = ui.simEnabled ? ui.simSkipped : store.skipped;
             if (map[stop.id]) delete map[stop.id];
             else {
+              if (hasVisitRecord(stop)) return;
               map[stop.id] = true;
               // Skipping the delay anchor cancels that delay record.
               var d = delayOf(stop.day);
@@ -8237,8 +8249,19 @@
         });
         app.querySelectorAll("[data-visit-clear]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.geoNotice = SIM_BLOCK_MSG; geoRenderKeepScroll(); return; }
             var id = btn.getAttribute("data-visit-clear");
+            if (ui.simEnabled) {
+              delete ui.simVisits[id];
+              var sStop = stopById(id);
+              if (sStop && ui.simDelays[sStop.day] && ui.simDelays[sStop.day].anchorId === id) {
+                delete ui.simDelays[sStop.day];
+              }
+              ui.geoNotice = sStop
+                ? "模擬模式：已清除「" + sStop.title + "」的模擬打卡記錄。"
+                : "模擬模式：已清除此站模擬打卡記錄。";
+              geoRenderKeepScroll();
+              return;
+            }
             delete store.geoVisits[String(id)];
             store.geoPrompts = store.geoPrompts.filter(function (p) { return p.stopId !== id; });
             if (store.geoTrack && store.geoTrack.stopId === id) store.geoTrack = null;

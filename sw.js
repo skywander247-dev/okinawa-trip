@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.11 (Compact 3-button action bar on stop cards) — Root Service Worker
-var CACHE = "okinawa-github-v2.11";
+// Okinawa Trip Assistant v2.12 (Hide skip after check-in, clean duplicate hint, sim per-stop clear) — Root Service Worker
+var CACHE = "okinawa-github-v2.12";
 var CORE = [
   "./",
   "./index.html",
