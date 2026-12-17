@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.7";
+      var APP_VERSION = "v2.8";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -2658,6 +2658,78 @@
           encodeURIComponent(h.nav) + "&travelmode=driving";
       }
 
+      var FUNPASS_GROUPS = [
+        { key: "funpass-tickets", label: "景點門票", unit: "項", items: FUNPASS_TICKETS },
+        { key: "funpass-food", label: "美食餐飲", unit: "處", items: FUNPASS_FOOD },
+        { key: "funpass-shop", label: "購物折扣", unit: "處", items: FUNPASS_SHOP }
+      ];
+      function funpassFilterGroup(g, rawQuery) {
+        var q = (rawQuery || "").trim();
+        var fq = q.toLowerCase();
+        var shown = g.items.filter(function (t) {
+          return !fq || t.toLowerCase().indexOf(fq) >= 0;
+        });
+        var title = fq
+          ? (g.label + "（符合 " + shown.length + " / " + g.items.length + " " + g.unit + "）")
+          : (g.label + "（" + g.items.length + " " + g.unit + "）");
+        var bodyHtml;
+        if (!shown.length) {
+          bodyHtml = '<p class="small dim" style="margin:0.5rem 0 0">沒有符合「' +
+            esc(q) + '」的店家。</p>';
+        } else {
+          var out = '<ol class="info-list">';
+          shown.forEach(function (t) {
+            var hit = FUNPASS_ITINERARY_KEYS.some(function (k) {
+              return t.indexOf(k) >= 0;
+            });
+            out += '<li' + (hit ? ' class="hit"' : "") + ">" + esc(t) +
+              (hit ? ' <span class="badge-fixed">本行程有排</span>' : "") + "</li>";
+          });
+          bodyHtml = out + "</ol>";
+        }
+        return { shown: shown, title: title, bodyHtml: bodyHtml };
+      }
+      function funpassSearchStat(rawQuery) {
+        var q = (rawQuery || "").trim();
+        if (!q) return "";
+        var fq = q.toLowerCase();
+        var total = 0;
+        FUNPASS_GROUPS.forEach(function (g) {
+          g.items.forEach(function (t) {
+            if (t.toLowerCase().indexOf(fq) >= 0) total++;
+          });
+        });
+        return total > 0
+          ? ("找到 " + total + " 處符合「" + q + "」的店家")
+          : ("找不到符合「" + q + "」的店家。");
+      }
+      // Update FunPASS search results strictly in place: never rebuild app.innerHTML
+      // or re-focus the input, so iOS Safari never auto-scrolls or interrupts Zhuyin IME.
+      function updateFunpassSearchDom() {
+        var rawQuery = ui.funpassQuery || "";
+        var hasQuery = !!rawQuery.trim();
+        var statEl = document.getElementById("funpass-search-stat");
+        if (statEl) {
+          var msg = funpassSearchStat(rawQuery);
+          statEl.textContent = msg;
+          statEl.hidden = !msg;
+        }
+        FUNPASS_GROUPS.forEach(function (g) {
+          var det = app.querySelector('details[data-help-key="' + g.key + '"]');
+          if (!det) return;
+          var res = funpassFilterGroup(g, rawQuery);
+          var sum = det.querySelector("summary");
+          var body = det.querySelector(".help-body");
+          if (sum) sum.textContent = res.title;
+          if (body) body.innerHTML = res.bodyHtml;
+          if (hasQuery) {
+            var shouldOpen = res.shown.length > 0;
+            ui.helpOpen[g.key] = shouldOpen;
+            det.open = shouldOpen;
+          }
+        });
+      }
+
       function renderInfo() {
         var html = "";
         // Storage capacity / backup live only in the 備份 tab (MVP layout);
@@ -2679,32 +2751,16 @@
         });
         html += "</ul>";
         html += '<label class="field" style="margin-top:0.75rem">搜尋 FunPASS 適用店家' +
-          '<input class="input" type="search" data-funpass-search="1" placeholder="例如：唐吉訶德、Blue Seal" value="' +
+          '<input class="input" type="search" data-funpass-search="1" autocomplete="off" autocorrect="off" spellcheck="false" ' +
+          'placeholder="例如：唐吉訶德、Blue Seal" value="' +
           esc(ui.funpassQuery || "") + '" aria-label="搜尋 FunPASS 適用店家"></label>';
-        var fq = (ui.funpassQuery || "").trim().toLowerCase();
-        function funpassList(items) {
-          var shown = items.filter(function (t) {
-            return !fq || t.toLowerCase().indexOf(fq) >= 0;
-          });
-          if (!shown.length)
-            return '<p class="small dim" style="margin:0.5rem 0 0">沒有符合「' +
-              esc(ui.funpassQuery) + '」的店家。</p>';
-          var out = '<ol class="info-list">';
-          shown.forEach(function (t) {
-            var hit = FUNPASS_ITINERARY_KEYS.some(function (k) {
-              return t.indexOf(k) >= 0;
-            });
-            out += '<li' + (hit ? ' class="hit"' : "") + ">" + esc(t) +
-              (hit ? ' <span class="badge-fixed">本行程有排</span>' : "") + "</li>";
-          });
-          return out + "</ol>";
-        }
-        html += helpDetails("funpass-tickets",
-          "景點門票（" + FUNPASS_TICKETS.length + " 項）", funpassList(FUNPASS_TICKETS));
-        html += helpDetails("funpass-food",
-          "美食餐飲（" + FUNPASS_FOOD.length + " 處）", funpassList(FUNPASS_FOOD));
-        html += helpDetails("funpass-shop",
-          "購物折扣（" + FUNPASS_SHOP.length + " 處）", funpassList(FUNPASS_SHOP));
+        var fpStat = funpassSearchStat(ui.funpassQuery || "");
+        html += '<p id="funpass-search-stat" class="small" style="margin:0.35rem 0 0;font-weight:700"' +
+          (fpStat ? "" : " hidden") + ' role="status">' + esc(fpStat) + "</p>";
+        FUNPASS_GROUPS.forEach(function (g) {
+          var res = funpassFilterGroup(g, ui.funpassQuery || "");
+          html += helpDetails(g.key, res.title, res.bodyHtml);
+        });
 
         // Medical
         html += '<h2 class="info-h">醫療資訊・緊急求助</h2>';
@@ -8595,20 +8651,21 @@
           btn.addEventListener("click", function () { videoCancel = true; });
         });
         app.querySelectorAll("[data-funpass-search]").forEach(function (input) {
-          input.addEventListener("input", function () {
+          var composing = false;
+          input.addEventListener("compositionstart", function () { composing = true; });
+          input.addEventListener("compositionend", function () {
+            composing = false;
             ui.funpassQuery = input.value;
-            if (input.value.trim()) {
-              ui.helpOpen["funpass-tickets"] = true;
-              ui.helpOpen["funpass-food"] = true;
-              ui.helpOpen["funpass-shop"] = true;
-            }
-            var pos = input.selectionStart;
-            renderKeepScroll();
-            var again = app.querySelector("[data-funpass-search]");
-            if (again) {
-              again.focus();
-              try { again.setSelectionRange(pos, pos); } catch (e) {}
-            }
+            updateFunpassSearchDom();
+          });
+          input.addEventListener("input", function (ev) {
+            ui.funpassQuery = input.value;
+            if (composing || (ev && ev.isComposing)) return;
+            updateFunpassSearchDom();
+          });
+          input.addEventListener("search", function () {
+            ui.funpassQuery = input.value;
+            updateFunpassSearchDom();
           });
         });
         // ---- 我的照片 ----

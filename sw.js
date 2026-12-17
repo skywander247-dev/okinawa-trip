@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.7 (Map my-location toggle) — Root Service Worker
-var CACHE = "okinawa-github-v2.7";
+// Okinawa Trip Assistant v2.8 (In-place FunPASS search without iOS auto-scroll) — Root Service Worker
+var CACHE = "okinawa-github-v2.8";
 var CORE = [
   "./",
   "./index.html",
