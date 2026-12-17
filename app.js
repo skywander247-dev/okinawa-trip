@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.14";
+      var APP_VERSION = "v2.15";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -390,6 +390,8 @@
             payment: e.payment === "刷卡" ? "刷卡" : "現金",
             taxMode: e.taxMode === "excl" ? "excl" : "incl",
             rateJpyToTwd: Number(e.rateJpyToTwd) > 0 && Number(e.rateJpyToTwd) <= 10 ? Number(e.rateJpyToTwd) : null,
+            origExclJpy: Number(e.origExclJpy) > 0 && Number(e.origExclJpy) <= 10000000 ? Math.round(Number(e.origExclJpy)) : null,
+            taxRatePct: (e.taxRatePct === 8 || e.taxRatePct === 10) ? e.taxRatePct : null,
             note: typeof e.note === "string" ? e.note.slice(0, 500) : ""
           };
         });
@@ -752,12 +754,9 @@
         // a property of the expense itself (saved with it), independent of
         // whether the tax-free panel below is open.
         taxFreeMode: "incl",
+        exclTaxRate: "10", // "10" | "8" | "0" when taxFreeMode === "excl"
+        exclTaxUserSet: false,
         taxFreeNotice: null,
-        // Provenance of the last apply-conversion {fromAmount, fromMode,
-        // toAmount, toMode}. While the field still holds the converted
-        // figure, toggling back restores the original amount instead of
-        // relabelling the converted one, so conversions can never compound
-        // (e.g. 1000 excl -> 1100 incl -> relabel excl -> 1210 incl).
         taxConversion: null,
         manualInput: "",
         expAmount: "",
@@ -862,6 +861,7 @@
             expAmount: ui.expAmount || "", expNote: ui.expNote || "",
             expCategory: ui.expCategory, expPayment: ui.expPayment,
             expStopId: ui.expStopId || "", taxFreeMode: ui.taxFreeMode,
+            exclTaxRate: ui.exclTaxRate, exclTaxUserSet: !!ui.exclTaxUserSet,
             editingExpenseId: ui.editingExpenseId
           }));
           draftSaveFailed = false;
@@ -885,6 +885,8 @@
           if (d.expPayment === "刷卡" || d.expPayment === "現金") ui.expPayment = d.expPayment;
           if (typeof d.expStopId === "string" && stopById(d.expStopId)) ui.expStopId = d.expStopId;
           if (d.taxFreeMode === "excl" || d.taxFreeMode === "incl") ui.taxFreeMode = d.taxFreeMode;
+          if (d.exclTaxRate === "10" || d.exclTaxRate === "8" || d.exclTaxRate === "0") ui.exclTaxRate = d.exclTaxRate;
+          if (typeof d.exclTaxUserSet === "boolean") ui.exclTaxUserSet = d.exclTaxUserSet;
           if (d.editingExpenseId != null &&
               store.expenses.some(function (e) { return e.id === d.editingExpenseId; }))
             ui.editingExpenseId = d.editingExpenseId;
@@ -6595,6 +6597,8 @@
         ui.expStopId = "";
         ui.taxFreeOpen = false;
         ui.taxFreeMode = "incl";
+        ui.exclTaxRate = "10";
+        ui.exclTaxUserSet = false;
         clearTaxConversion();
         ui.manualInput = "";
         ui.moneyError = null;
@@ -7390,16 +7394,17 @@
         var html = '<div class="map-detail-head"><div style="flex:1;min-width:0">' +
           '<p class="map-detail-title"><span class="num-badge">' + num + "</span>" + esc(s.title) +
           (isSkipped(s) ? ' <span class="badge-skip">已略過</span>' : "") + "</p>" +
-          '<p class="map-detail-time mono">原定時間 ' + fmt(s.startMin) +
+          '<p class="map-detail-time mono"><span>原定時間 ' + fmt(s.startMin) +
           (s.endMin != null ? " – " + fmt(s.endMin) : "") +
-          (s.fixed ? ' <span class="badge-fixed">不可提早離開</span>' : "") +
+          (s.lat == null ? "（地圖未標示此站）" : "") + "</span>" +
+          (s.fixed ? '<span class="badge-fixed">不可提早離開</span>' : "") +
           (s.deadlineMin != null
-            ? ' <span class="badge-fixed badge-deadline">' +
+            ? '<span class="badge-fixed badge-deadline">' +
               (s.fixed ? fmt(s.deadlineMin) + " 前集合" : esc(deadlineBadge(s))) + "</span>"
             : "") +
           (distFromMeKm(s) != null
-            ? ' <span class="badge-fixed">距你直線 ' + fmtKm(distFromMeKm(s)) + "</span>" : "") +
-          (s.lat == null ? "（地圖未標示此站）" : "") + "</p></div>" +
+            ? '<span class="badge-fixed">距你直線 ' + fmtKm(distFromMeKm(s)) + "</span>" : "") +
+          "</p></div>" +
           '<button type="button" class="map-detail-close" data-map-close="1" aria-label="關閉站點資訊">✕</button></div>';
         if (s.notes)
           html += '<p class="small" style="margin:0.5rem 0 0;line-height:1.7">' + esc(s.notes) + "</p>";
@@ -7489,10 +7494,10 @@
             (ui.mapLocActive ? "" : " hidden") + ">回行程</button>" +
             '<p class="map-loc-err" id="map-loc-err" role="alert"' +
             (ui.mapLocErr ? "" : " hidden") + ">" + (ui.mapLocErr ? esc(ui.mapLocErr) + "（點此關閉）" : "") + "</p>" +
-            "</div>" +
-            '<div class="map-detail" id="map-detail" aria-live="polite"' +
+            "</div></div>" +
+            '<div class="map-detail static" id="map-detail" aria-live="polite"' +
             (selected ? "" : " hidden") + ">" +
-            (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div></div>";
+            (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div>";
         } else {
           html += '<figure class="map-fallback" style="margin:0.75rem 0 0">' +
             '<img src="assets/okinawa-map.png" alt="沖繩地圖，標示主要行程點約略位置" width="800" height="600">' +
@@ -7664,12 +7669,69 @@
       }
 
       function taxModeLabel(mode) { return mode === "excl" ? "未稅" : "含稅"; }
+      function expenseTaxSummary(e) {
+        if (!e) return "含稅";
+        if (e.origExclJpy && (e.taxRatePct === 8 || e.taxRatePct === 10))
+          return "含稅（未稅 " + jpy(e.origExclJpy) + " +" + e.taxRatePct + "%）";
+        return taxModeLabel(e.taxMode);
+      }
+      // Smart default rate when 「未稅」 is active and user hasn't picked one manually:
+      // 購物 >= ¥5,000 defaults to "0" (tax-free net paid); otherwise "10" (+10% tax).
+      function effectiveExclTaxRate(n, category) {
+        if (ui.exclTaxUserSet) return ui.exclTaxRate || "10";
+        if (category === "購物" && n >= 5000) return "0";
+        return "10";
+      }
+      // Single source of truth for the final JPY amount recorded into store.expenses
+      // and displayed on both the live conversion line and the main submit button.
+      function calcExpensePayable(rawAmount, mode, category) {
+        var n = Number(rawAmount);
+        var valid = Number.isFinite(n) && n > 0;
+        var base = valid ? Math.round(n) : 0;
+        var rateKey = mode === "excl" ? effectiveExclTaxRate(n, category) : "incl";
+        if (!valid) {
+          var emptyStatus = mode === "excl"
+            ? (rateKey === "10" ? "未稅價將自動加 10% 消費稅入帳"
+              : rateKey === "8" ? "未稅價將自動加 8% 消費稅入帳"
+              : "以未稅原值（不加稅／免稅）入帳")
+            : "以「含稅」實付金額記錄";
+          return {
+            valid: false, raw: 0, finalJpy: 0, taxJpy: 0, rateKey: rateKey,
+            saveTaxMode: mode === "excl" && rateKey === "0" ? "excl" : "incl",
+            origExclJpy: null, taxRatePct: null,
+            btnSuffix: "", statusText: emptyStatus
+          };
+        }
+        if (mode === "excl") {
+          if (rateKey === "10" || rateKey === "8") {
+            var pct = Number(rateKey);
+            var gross = Math.round(n * (1 + pct / 100));
+            var tax = gross - base;
+            return {
+              valid: true, raw: base, finalJpy: gross, taxJpy: tax, rateKey: rateKey,
+              saveTaxMode: "incl", origExclJpy: base, taxRatePct: pct,
+              btnSuffix: " " + jpy(gross) + "（含 " + pct + "% 稅）",
+              statusText: "由未稅 " + jpy(base) + " 加 " + pct + "% 消費稅（+" + jpy(tax) + "）換算"
+            };
+          }
+          var isDutyFree = category === "購物" && n >= 5000;
+          return {
+            valid: true, raw: base, finalJpy: base, taxJpy: 0, rateKey: "0",
+            saveTaxMode: "excl", origExclJpy: null, taxRatePct: null,
+            btnSuffix: " " + jpy(base) + (isDutyFree ? "（免稅實付）" : "（未稅原值）"),
+            statusText: isDutyFree
+              ? "已滿 ¥5,000 免稅門檻，以退稅後實付（未稅）記錄"
+              : "以「未稅（不加稅）」原值記錄"
+          };
+        }
+        return {
+          valid: true, raw: base, finalJpy: base, taxJpy: 0, rateKey: "incl",
+          saveTaxMode: "incl", origExclJpy: null, taxRatePct: null,
+          btnSuffix: " " + jpy(base) + "（含稅）",
+          statusText: "以「含稅」實付金額記錄"
+        };
+      }
 
-      // True while the amount field still holds exactly the figure an
-      // apply-conversion produced. In that state the toggle is an undo,
-      // not a relabel: switching back restores the original amount, so
-      // apply -> toggle -> apply cycles between the same two figures and
-      // can never compound (1000 excl -> 1100 incl, never 1210).
       function taxConversionActive(n, mode) {
         var c = ui.taxConversion;
         return !!(c && n === c.toAmount && mode === c.toMode);
@@ -7679,67 +7741,46 @@
         ui.taxFreeNotice = null;
       }
 
-      // The amount worth offering to record instead of the typed figure,
-      // i.e. what will actually be paid after the tax-free rules:
-      // - typed incl and pre-tax total clears \u00a55,000: net-of-refund excl
-      // - typed excl below the threshold: the store charges incl, so gross
-      // Otherwise the field already holds the amount actually paid.
-      // Returns { amount, mode } for the converted figure, or null.
+      // Only needed for 「含稅」 >= ¥5,500 when user wants to record the net-of-refund
+      // tax-free amount instead; 「未稅」 already converts directly via the rate bar.
       function taxFreeApplyAmount(n, mode) {
         if (!(n > 0)) return null;
         if (mode === "incl") {
           var excl = Math.round(n / 1.1);
           return excl >= 5000 ? { amount: excl, mode: "excl" } : null;
         }
-        if (n < 5000) {
-          var incl = Math.round(n * 1.1);
-          return incl > n ? { amount: incl, mode: "incl" } : null;
-        }
         return null;
       }
 
-      // What the apply button / note under the tax-free result should say.
-      // Every state explains itself: previously the button silently did
-      // nothing when the amount was already the pre-tax price (net paid
-      // equals the amount), which read as a broken button.
       function taxFreeApplyState(n, mode) {
         if (taxConversionActive(n, mode)) {
           var c = ui.taxConversion;
           return {
             btn: null,
             applied: true,
-            note: "\u2713 已把金額從" + taxModeLabel(c.fromMode) + " " +
-              jpy(Math.round(c.fromAmount)) + " 改成" +
-              (c.toMode === "excl" ? "退稅後實付（未稅）" : "實付含稅價") + " " +
-              jpy(c.toAmount) + "。確認分類與付款方式後，按下方「記帳」完成；" +
-              "若切回「" + taxModeLabel(c.fromMode) + "」，會還原原金額 " +
-              jpy(Math.round(c.fromAmount)) + "，不會重複計算。"
+            note: "\u2713 已改為退稅後實付（未稅）" + jpy(c.toAmount) +
+              "（不加稅）。確認後直接按下方「記帳」即可；切回「含稅」會還原原金額 " +
+              jpy(Math.round(c.fromAmount)) + "。"
           };
         }
         var notice = ui.taxFreeNotice ? ui.taxFreeNotice + " " : "";
         if (!(n > 0))
           return { btn: null, note: ui.taxFreeNotice || "", applied: !!ui.taxFreeNotice };
+        if (mode === "excl") {
+          var pay = calcExpensePayable(n, mode, ui.expCategory);
+          return {
+            btn: null,
+            applied: false,
+            note: notice + "下方「記帳」按鈕將直接存入實付金額 " + jpy(pay.finalJpy) +
+              "（" + pay.statusText + "），不需額外改金額。"
+          };
+        }
         var conv = taxFreeApplyAmount(n, mode);
         if (conv != null)
           return {
-            btn: "把金額改成" + (conv.mode === "excl" ? "退稅後實付 " : "實付含稅價 ") + jpy(conv.amount),
-            note: notice + "按下只會把上方金額改成 " + jpy(conv.amount) + "（" +
-              taxModeLabel(conv.mode) + "），還要再按下方「記帳」才會存入；不按就以" +
-              taxModeLabel(mode) + " " + jpy(Math.round(n)) + " 記帳。",
-            applied: !!ui.taxFreeNotice
-          };
-        if (mode === "excl" && n >= 5000)
-          return {
-            btn: null,
-            note: notice + "上方已是未稅價，退稅後實付就是 " + jpy(Math.round(n)) +
-              "，不用再改金額；確認分類與付款方式後，直接按下方「記帳」即可。",
-            applied: !!ui.taxFreeNotice
-          };
-        if (mode === "excl")
-          return {
-            btn: null,
-            note: notice + "未達門檻不能退稅，店內會收含稅價；金額太小無法換算，" +
-              "請直接填含稅價，再按下方「記帳」。",
+            btn: "改以退稅後實付 " + jpy(conv.amount) + " 記帳",
+            note: notice + "若此筆會辦退稅，點上方按鈕把金額切為退稅後實付 " + jpy(conv.amount) +
+              "（不加稅）；不按則照實付含稅價 " + jpy(Math.round(n)) + " 記帳。",
             applied: !!ui.taxFreeNotice
           };
         return {
@@ -8201,16 +8242,21 @@
         });
         html += "</select></label></div>";
         var amountNum = Number(ui.expAmount);
-        // Shopping conversion lives here, on the amount being recorded:
-        // typing a yen figure immediately shows its TWD value, so there
-        // is no separate converter input to retype the same number into.
+        var payInfo = calcExpensePayable(amountNum, ui.taxFreeMode, ui.expCategory);
+        html += '<div class="tax-rate-bar" id="tax-rate-bar" role="group" aria-label="未稅金額稅率換算"' +
+          (ui.taxFreeMode === "excl" ? "" : " hidden") + ">" +
+          '<button type="button" class="tax-rate-btn" data-excl-rate="10" aria-pressed="' + (payInfo.rateKey === "10") + '">加 10% 稅</button>' +
+          '<button type="button" class="tax-rate-btn" data-excl-rate="8" aria-pressed="' + (payInfo.rateKey === "8") + '">加 8% 稅（外帶／食品）</button>' +
+          '<button type="button" class="tax-rate-btn" data-excl-rate="0" aria-pressed="' + (payInfo.rateKey === "0") + '">不加稅（免稅／原值）</button>' +
+          "</div>";
+        // Shopping conversion lives here, on the final payable amount to be recorded.
         html += '<p class="mono" id="exp-amount-result" aria-live="polite" style="font-size:1.25rem;font-weight:700;margin:0.5rem 0 0">' +
-          (amountNum > 0 && rate.rate != null
-            ? jpy(amountNum) + " \u2248 NT$" + Math.round(amountNum * rate.rate).toLocaleString()
+          (payInfo.valid && rate.rate != null
+            ? (payInfo.taxJpy > 0 ? "實付 " : "") + jpy(payInfo.finalJpy) + " \u2248 NT$" + Math.round(payInfo.finalJpy * rate.rate).toLocaleString()
             : '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>') + "</p>";
         html += '<p class="small dim" style="margin:0.15rem 0 0">匯率 \u00a51 = NT$' + rate.rate.toFixed(4) +
           (ui.rateRefreshing ? "（更新中…）" : "") +
-          ' · <span id="exp-tax-label">以「' + taxModeLabel(ui.taxFreeMode) + '」記錄' +
+          ' · <span id="exp-tax-label">' + esc(payInfo.statusText) +
           (!ui.taxFreeOpen && ui.taxFreeNotice ? "（" + esc(ui.taxFreeNotice) + "）" : "") + "</span></p>";
         // Tax-free check, integrated into this form and sharing the amount
         // above (same-store same-day total). Collapsed by default so plain
@@ -8220,11 +8266,11 @@
           '" style="width:100%;text-align:left">免稅試算（未稅滿 \u00a55,000）' +
           '<span class="small dim" style="float:right">' + (ui.taxFreeOpen ? "收起 \u25b4" : "展開 \u25be") + "</span></button>";
         if (ui.taxFreeOpen) {
-          html += '<p class="small dim" style="margin:0.5rem 0 0">消費稅 10% 商品：以上方金額為同一家店今天的購物總額試算。金額旁的「含稅／未稅」是這筆金額本身的性質，不開試算也會一併記錄；試算只是幫你確認門檻與實付金額。還沒買也可先輸入試算，不按「記帳」不會存入。</p>';
+          html += '<p class="small dim" style="margin:0.5rem 0 0">消費稅 10% 商品：以上方金額為同一家店今天的購物總額試算門檻。若切到「未稅」，上方稅率列會直接幫你加稅並寫在最下方「記帳」按鈕上；還沒買也可先試算，不按「記帳」不會存入。</p>';
           html += '<div id="taxfree-result" aria-live="polite">' +
             taxFreeResultHtml(amountNum, ui.taxFreeMode, rate.rate) + "</div>";
           var applyState = taxFreeApplyState(amountNum, ui.taxFreeMode);
-          html += '<button type="button" class="btn primary" id="taxfree-apply" style="margin-top:0.75rem' +
+          html += '<button type="button" class="btn" id="taxfree-apply" style="margin-top:0.75rem' +
             (applyState.btn == null ? ";display:none" : "") + '">' +
             esc(applyState.btn || "") + "</button>";
           html += '<p id="taxfree-apply-note" aria-live="polite" class="' +
@@ -8251,7 +8297,7 @@
         if (ui.moneyError) html += '<p class="error">' + esc(ui.moneyError) + "</p>";
         if (saveState.failed) html += saveStatusHtml("記帳");
         html += '<button type="button" class="btn primary full-btn" id="add-expense">' +
-          (editing ? "儲存修改" : "記帳") + "</button>";
+          (editing ? "儲存修改" : "記帳") + esc(payInfo.btnSuffix) + "</button>";
         if (editing) html += '<button type="button" class="btn full-btn" id="cancel-edit-expense">取消編輯</button>';
         html += "</section>";
 
@@ -8266,7 +8312,7 @@
             html += "<li><div><p class=\"mono\" style=\"margin:0;font-weight:700\">" + jpy(e.amountJpy) +
               '<span class="small dim" style="font-weight:400">' + esc(expenseTwdText(e)) + "</span></p>" +
               '<p class="small dim" style="margin:0">' + esc(e.category) + " · " +
-              taxModeLabel(e.taxMode) + " · " +
+              esc(expenseTaxSummary(e)) + " · " +
               esc(e.payment === "刷卡" ? "刷卡" : "現金") +
               (e.rateJpyToTwd ? " · 鎖定匯率 " + Number(e.rateJpyToTwd).toFixed(4) : "") +
               (stop ? " · " + esc(stop.title) : "") + (e.note ? " · " + esc(e.note) : "") + "</p></div>" +
@@ -8402,7 +8448,7 @@
             ui.day = btn.getAttribute("data-day");
             if (ui.editingExpenseId != null) {
               ui.editingExpenseId = null; ui.expAmount = ""; ui.expNote = "";
-              clearTaxConversion(); ui.taxFreeMode = "incl";
+              clearTaxConversion(); ui.taxFreeMode = "incl"; ui.exclTaxRate = "10"; ui.exclTaxUserSet = false;
             }
             ui.expStopId = "";
             ui.mapFailed = false;
@@ -9551,19 +9597,35 @@
           render();
           refreshRate();
         });
-        // Tax-free panel inside the entry form, sharing the amount field.
+        // Tax-rate & tax-free live DOM updates inside the entry form.
         // Local DOM updates only, so typing never loses focus.
         function refreshTaxFree() {
           var n = Number(ui.expAmount);
-          var out = document.getElementById("taxfree-result");
-          if (out) out.innerHTML = taxFreeResultHtml(n, ui.taxFreeMode, currentRate().rate);
+          var r = currentRate().rate;
+          var pay = calcExpensePayable(n, ui.taxFreeMode, ui.expCategory);
+          var bar = document.getElementById("tax-rate-bar");
+          if (bar) bar.hidden = ui.taxFreeMode !== "excl";
+          app.querySelectorAll("[data-excl-rate]").forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.getAttribute("data-excl-rate") === pay.rateKey));
+          });
           app.querySelectorAll("[data-taxfree-mode]").forEach(function (b) {
             var on = b.getAttribute("data-taxfree-mode") === ui.taxFreeMode;
             b.setAttribute("aria-pressed", String(on));
           });
+          var amtOut = document.getElementById("exp-amount-result");
+          if (amtOut) {
+            if (pay.valid && r != null)
+              amtOut.textContent = (pay.taxJpy > 0 ? "實付 " : "") + jpy(pay.finalJpy) + " \u2248 NT$" + Math.round(pay.finalJpy * r).toLocaleString();
+            else
+              amtOut.innerHTML = '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>';
+          }
           var taxLabel = document.getElementById("exp-tax-label");
-          if (taxLabel) taxLabel.textContent = "以「" + taxModeLabel(ui.taxFreeMode) + "」記錄" +
+          if (taxLabel) taxLabel.textContent = pay.statusText +
             (!ui.taxFreeOpen && ui.taxFreeNotice ? "（" + ui.taxFreeNotice + "）" : "");
+          var submitBtn = document.getElementById("add-expense");
+          if (submitBtn) submitBtn.textContent = (ui.editingExpenseId != null ? "儲存修改" : "記帳") + pay.btnSuffix;
+          var out = document.getElementById("taxfree-result");
+          if (out) out.innerHTML = taxFreeResultHtml(n, ui.taxFreeMode, r);
           var applyState = taxFreeApplyState(n, ui.taxFreeMode);
           var applyBtn = document.getElementById("taxfree-apply");
           if (applyBtn) {
@@ -9588,25 +9650,31 @@
             var conv = ui.taxConversion;
             if (conv && taxConversionActive(Number(ui.expAmount), ui.taxFreeMode) &&
                 targetMode === conv.fromMode) {
-              // The field holds a converted figure: switching back undoes
-              // the conversion and restores the original amount, instead
-              // of relabelling the converted figure (which would let the
-              // apply button compound the tax a second time).
               ui.expAmount = String(conv.fromAmount);
               ui.taxFreeMode = conv.fromMode;
               ui.taxConversion = null;
+              ui.exclTaxUserSet = false;
               ui.taxFreeNotice = "\u2713 已還原為原金額：" + taxModeLabel(conv.fromMode) +
-                " " + jpy(Math.round(conv.fromAmount)) + "（不會重複加稅／扣稅）。";
+                " " + jpy(Math.round(conv.fromAmount)) + "。";
               var amtEl = document.getElementById("exp-amount");
               if (amtEl) amtEl.value = ui.expAmount;
             } else {
-              // Relabelling a typed amount: the number itself is what the
-              // receipt says, only its tax basis changes. The label is
-              // independent of the tax-free panel, so this never opens it.
               ui.taxFreeMode = targetMode;
+              ui.exclTaxUserSet = false;
               clearTaxConversion();
             }
-            refreshExpConversion();
+            saveDrafts();
+            refreshTaxFree();
+          });
+        });
+        app.querySelectorAll("[data-excl-rate]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var rKey = btn.getAttribute("data-excl-rate");
+            if (rKey !== "10" && rKey !== "8" && rKey !== "0") return;
+            ui.exclTaxRate = rKey;
+            ui.exclTaxUserSet = true;
+            clearTaxConversion();
+            saveDrafts();
             refreshTaxFree();
           });
         });
@@ -9614,10 +9682,6 @@
         if (taxFreeApply) taxFreeApply.addEventListener("click", function () {
           var conv = taxFreeApplyAmount(Number(ui.expAmount), ui.taxFreeMode);
           if (conv == null) return;
-          // Remember the original figure so toggling back restores it
-          // exactly (see the toggle handler). The note under the result
-          // says what happened: the amount field may be scrolled out of
-          // view, and recording still needs the 記帳 button below.
           ui.taxConversion = {
             fromAmount: Number(ui.expAmount), fromMode: ui.taxFreeMode,
             toAmount: conv.amount, toMode: conv.mode
@@ -9625,9 +9689,11 @@
           ui.taxFreeNotice = null;
           ui.expAmount = String(conv.amount);
           ui.taxFreeMode = conv.mode;
+          ui.exclTaxRate = "0";
+          ui.exclTaxUserSet = true;
           var amtEl = document.getElementById("exp-amount");
           if (amtEl) amtEl.value = ui.expAmount;
-          refreshExpConversion();
+          saveDrafts();
           refreshTaxFree();
         });
         var manual = document.getElementById("manual-rate");
@@ -9647,23 +9713,12 @@
           }
           render();
         });
-        function refreshExpConversion() {
-          var out = document.getElementById("exp-amount-result");
-          var n = Number(ui.expAmount);
-          var r = currentRate().rate;
-          if (!out) return;
-          if (n > 0 && r != null) out.textContent = jpy(n) + " \u2248 NT$" + Math.round(n * r).toLocaleString();
-          else out.innerHTML = '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>';
-        }
         var expAmount = document.getElementById("exp-amount");
         if (expAmount) expAmount.addEventListener("input", function () {
           ui.expAmount = expAmount.value;
-          saveDrafts();
-          // A hand-edited figure is a new typed amount; any earlier
-          // conversion no longer describes it.
           clearTaxConversion();
-          refreshExpConversion();
-          if (ui.taxFreeOpen) refreshTaxFree();
+          saveDrafts();
+          refreshTaxFree();
         });
         var expPayment = document.getElementById("exp-payment");
         if (expPayment) expPayment.addEventListener("change", function () { ui.expPayment = expPayment.value; saveDrafts(); });
@@ -9674,6 +9729,8 @@
           if (ui.expCategory === "購物" && !ui.taxFreeOpen) {
             ui.taxFreeOpen = true;
             renderKeepScroll();
+          } else {
+            refreshTaxFree();
           }
         });
         var expStop = document.getElementById("exp-stop");
@@ -9683,9 +9740,16 @@
         var addBtn = document.getElementById("add-expense");
         if (addBtn) addBtn.addEventListener("click", function () {
           if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
-          var amount = Number(ui.expAmount);
-          if (!Number.isInteger(amount) || amount <= 0 || amount > 10000000) {
+          var rawAmount = Number(ui.expAmount);
+          if (!Number.isInteger(rawAmount) || rawAmount <= 0 || rawAmount > 10000000) {
             ui.moneyError = "請填正確的日圓金額（正整數）";
+            render();
+            return;
+          }
+          var pay = calcExpensePayable(rawAmount, ui.taxFreeMode, ui.expCategory);
+          var amount = pay.finalJpy;
+          if (!Number.isInteger(amount) || amount <= 0 || amount > 10000000) {
+            ui.moneyError = "換算後的日圓金額超出範圍，請重新確認";
             render();
             return;
           }
@@ -9696,7 +9760,9 @@
               target.amountJpy = amount;
               target.category = ui.expCategory;
               target.payment = ui.expPayment === "刷卡" ? "刷卡" : "現金";
-              target.taxMode = ui.taxFreeMode;
+              target.taxMode = pay.saveTaxMode;
+              target.origExclJpy = pay.origExclJpy;
+              target.taxRatePct = pay.taxRatePct;
               target.stopId = ui.expStopId || null;
               target.note = ui.expNote.trim();
               if (!target.rateJpyToTwd) target.rateJpyToTwd = currentRate().rate;
@@ -9710,7 +9776,9 @@
               amountJpy: amount,
               category: ui.expCategory,
               payment: ui.expPayment === "刷卡" ? "刷卡" : "現金",
-              taxMode: ui.taxFreeMode,
+              taxMode: pay.saveTaxMode,
+              origExclJpy: pay.origExclJpy,
+              taxRatePct: pay.taxRatePct,
               rateJpyToTwd: currentRate().rate,
               note: ui.expNote.trim()
             });
@@ -9721,6 +9789,8 @@
           ui.moneyError = null;
           clearTaxConversion();
           ui.taxFreeMode = "incl";
+          ui.exclTaxRate = "10";
+          ui.exclTaxUserSet = false;
           if (!save()) {
             // Keep the typed values so nothing is silently lost.
             ui.expAmount = savedAmount;
@@ -9739,6 +9809,8 @@
           ui.moneyError = null;
           clearTaxConversion();
           ui.taxFreeMode = "incl";
+          ui.exclTaxRate = "10";
+          ui.exclTaxUserSet = false;
           saveDrafts();
           render();
         });
@@ -9756,6 +9828,9 @@
             ui.expNote = e.note || "";
             ui.taxFreeOpen = e.category === "購物";
             ui.taxFreeMode = e.taxMode === "excl" ? "excl" : "incl";
+            // Existing record's amountJpy is already the stored figure: do not auto-add tax again on edit.
+            ui.exclTaxRate = e.taxMode === "excl" ? "0" : "10";
+            ui.exclTaxUserSet = e.taxMode === "excl";
             clearTaxConversion();
             ui.moneyError = null;
             saveDrafts();

@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.14 (Plan 1 edge-case hardening for cross-day moved stops) — Root Service Worker
-var CACHE = "okinawa-github-v2.14";
+// Okinawa Trip Assistant v2.15 (Static map detail below map, nowrap badges, automatic pre-tax rate calculation) — Root Service Worker
+var CACHE = "okinawa-github-v2.15";
 var CORE = [
   "./",
   "./index.html",
