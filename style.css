@@ -777,6 +777,61 @@
       .btn-visit:disabled { opacity: 0.65; cursor: default; background: var(--dim); color: var(--surface); box-shadow: none; transform: none; }
       .btn-visit.leave:disabled { background: var(--dim); color: var(--surface); }
       .visit-actions .visit-hint { flex-basis: 100%; margin: 0; font-size: 0.8125rem; color: var(--dim); line-height: 1.6; }
+      .stop-actions {
+        display: flex; flex-wrap: wrap; gap: 0.45rem;
+        margin-top: 0.7rem; align-items: stretch;
+      }
+      .stop-actions .btn-visit.stop-act-visit,
+      .stop-actions .stop-act-nav,
+      .stop-actions .stop-act-skip,
+      .stop-actions .stop-act-cancel {
+        min-height: 2.75rem;
+        padding: 0.4rem 0.65rem;
+        font-size: 0.92rem;
+        line-height: 1.25;
+        border-width: 3px;
+        box-shadow: 3px 3.5px 0 var(--shadow);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+        transform: none;
+      }
+      .stop-actions .btn-visit.stop-act-visit:active:not(:disabled),
+      .stop-actions .stop-act-nav:active,
+      .stop-actions .stop-act-skip:active,
+      .stop-actions .stop-act-cancel:active {
+        transform: translate(2px, 2px);
+        box-shadow: 1px 1.5px 0 var(--shadow);
+      }
+      .stop-actions .btn-visit.stop-act-visit { flex: 1.05 1 auto; }
+      .stop-actions .btn-visit.stop-act-visit.confirming {
+        flex: 1 1 100%;
+        white-space: normal;
+        text-align: center;
+        padding: 0.55rem 0.75rem;
+      }
+      .stop-actions .stop-act-nav {
+        flex: 1.25 1 auto;
+        background: var(--c-blue);
+        color: #ffffff;
+      }
+      .stop-actions .stop-act-skip {
+        flex: 0 0 auto;
+        color: var(--dim);
+        font-weight: 800;
+      }
+      .stop-actions .stop-act-skip.warn-btn {
+        color: #17171c;
+        font-weight: 900;
+      }
+      .stop-actions .visit-hint {
+        flex-basis: 100%;
+        margin: 0.1rem 0 0;
+        font-size: 0.8125rem;
+        color: var(--dim);
+        line-height: 1.55;
+      }
       .now-visit-card { background: color-mix(in srgb, var(--c-sky) 11%, var(--surface)); }
       .geo-prompt .wheel-item { color: inherit; }
       .geo-prompt .wheel-item.selected { color: inherit; }

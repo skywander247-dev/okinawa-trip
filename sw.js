@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.10 (System-wide collapsible UI decluttering) — Root Service Worker
-var CACHE = "okinawa-github-v2.10";
+// Okinawa Trip Assistant v2.11 (Compact 3-button action bar on stop cards) — Root Service Worker
+var CACHE = "okinawa-github-v2.11";
 var CORE = [
   "./",
   "./index.html",

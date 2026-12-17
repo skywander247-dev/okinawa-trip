@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.10";
+      var APP_VERSION = "v2.11";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -3621,6 +3621,53 @@
         html += "</div>";
         return html;
       }
+      // Compact single-row 3-button bar for 行程 cards:
+      // [ 我到了／我離開了 ] [ Google 導航（藍） ] [ 略過／取消略過 ]
+      function renderStopActions(s) {
+        var skipped = isSkipped(s);
+        var v = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
+        var html = '<div class="stop-actions">';
+        var hintHtml = "";
+        if (skipped) {
+          hintHtml = '<p class="visit-hint">已略過此站，後續已提早；按「取消略過」恢復後才能打卡。</p>';
+        } else if (v && v.departedAt) {
+          hintHtml = '<p class="visit-hint" aria-live="polite">已完成：' +
+            (v.arrivedAt ? jstTime(new Date(v.arrivedAt)) + " 抵達 · " : "未記錄抵達 · ") +
+            jstTime(new Date(v.departedAt)) + " 離開" +
+            '<span class="dim">（改時間或清除在「延誤調整」面板）</span></p>';
+        } else {
+          var isDeparture = !!(v && v.arrivedAt);
+          var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
+          var confirming = ui.visitConfirmId === s.id && !isToday;
+          html += '<button type="button" class="btn-visit stop-act-visit' +
+            (isDeparture ? " leave" : "") + (confirming ? " confirming" : "") +
+            '" data-visit-manual="' + (isDeparture ? "depart" : "arrive") +
+            '" data-stop-id="' + esc(s.id) + '" aria-label="' +
+            (confirming ? "確定記錄現在時間：" + esc(s.title)
+              : (isDeparture ? "我離開了：" : "我到了：") + esc(s.title)) + '">' +
+            (confirming
+              ? "這不是今天的行程，確定記錄現在時間到「" + esc(s.title) + "」？再按一次確定"
+              : (isDeparture ? "我離開了" : "我到了")) + "</button>";
+          if (confirming)
+            html += '<button type="button" class="btn stop-act-cancel" data-visit-confirm-cancel="1" aria-label="取消記錄：' +
+              esc(s.title) + '">取消</button>';
+          var track = ui.simEnabled ? null : store.geoTrack;
+          if (!isDeparture && track && track.stopId === s.id && track.phase === "candidate")
+            hintHtml = '<p class="visit-hint">定位首次發現 ' + jstTime(new Date(track.enteredAt)) +
+              "，按「我到了」以此為抵達時間；或等滿 10 分鐘自動確認。</p>";
+          else if (isDeparture)
+            hintHtml = '<p class="visit-hint">實際抵達 ' + jstTime(new Date(v.arrivedAt)) + "；離開時按一下。</p>";
+        }
+        html += '<a class="btn stop-act-nav" href="' + esc(navUrl(s)) +
+          '" target="_blank" rel="noopener noreferrer" aria-label="Google 導航到此站：' + esc(s.title) + '">Google 導航</a>';
+        html += '<button type="button" class="btn stop-act-skip' + (skipped ? " warn-btn" : "") +
+          '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
+          '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
+          (skipped ? "取消略過" : "略過") + "</button>";
+        if (hintHtml) html += hintHtml;
+        html += "</div>";
+        return html;
+      }
       // A later stop (same day, in order) the user is already inside of.
       function geoLaterStopWithin(fix, currentStop, at, phase) {
         // Later stops the same day, plus the immediately following stop
@@ -6730,11 +6777,9 @@
           if (s.bufferAfterMin)
             html += '<p class="small dim" style="margin:0.25rem 0 0">之後約 ' +
               s.bufferAfterMin + " 分可壓縮緩衝</p>";
-          if (skipped)
-            html += '<p class="notes">已略過，後續已提早；按「已略過，取消」恢復。</p>';
           if (warnings[s.id]) html += '<p class="alert" role="alert">⚠ ' + esc(warnings[s.id]) + "</p>";
           html += renderVisitLine(s);
-          html += renderVisitActions(s, false);
+          html += renderStopActions(s);
           if (ui.openDelaySort === s.sort) html += renderDelayPanel(s, delay, delayFromStop);
           if (ui.openListId === s.id) html += renderWishPanel(s);
           html += stopPhotos(s);
@@ -6777,12 +6822,7 @@
               '" aria-label="撥打電話 ' + esc(s.tel) + '">撥打 ' + esc(s.tel) + "</a></div>";
             if (s.telNote) html += '<p class="mapcode-note">' + esc(s.telNote) + "</p>";
           }
-          html += '<div class="btnrow"><a class="btn primary" href="' + esc(navUrl(s)) +
-            '" target="_blank" rel="noopener noreferrer">' + esc(navTargetLabel(s)) + "</a>" +
-            '<button type="button" class="btn' + (skipped ? " warn-btn" : "") +
-            '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
-            '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
-            (skipped ? "取消略過" : "略過此站") + "</button></div>";
+
           var meta = "";
           if (spent > 0) meta += "此站已花 " + jpy(spent) + expensesTwdText(store.expenses.filter(function (e) { return e.stopId === s.id; })) + "　";
           if (i < stops.length - 1)
