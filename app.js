@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.8";
+      var APP_VERSION = "v2.9";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -761,6 +761,8 @@
         importPasteText: "", // pasted backup text awaiting restore preview
         exportBusy: false,
         storageMsg: null,
+        storagePurgeMsg: null,
+        storagePurging: false,
         backupReminderDismissed: false,
         geoError: null,
         geoNotice: null,
@@ -1790,19 +1792,18 @@
         var idbTask = wishPhotoIdb("readwrite", function (os) {
           return os.getAllKeys ? os.getAllKeys() : null;
         }).then(function (keys) {
-          if (!Array.isArray(keys)) {
-            orphanIds.forEach(function (pid) { wishPhotoDelete(pid); });
-            return orphanIds.length;
-          }
-          var dbOrphans = keys.filter(function (k) {
-            var pid = String(k);
-            return !referenced[pid] && pid.indexOf("draft|") !== 0;
-          });
-          dbOrphans.forEach(function (pid) { wishPhotoDelete(pid); });
-          return dbOrphans.length;
+          var targets = Array.isArray(keys)
+            ? keys.map(String).filter(function (pid) {
+                return !referenced[pid] && pid.indexOf("draft|") !== 0;
+              })
+            : orphanIds;
+          return Promise.all(targets.map(function (pid) {
+            return wishPhotoDelete(pid);
+          })).then(function () { return targets.length; });
         }).catch(function () {
-          orphanIds.forEach(function (pid) { wishPhotoDelete(pid); });
-          return orphanIds.length;
+          return Promise.all(orphanIds.map(function (pid) {
+            return wishPhotoDelete(pid);
+          })).then(function () { return orphanIds.length; });
         });
         var cacheTask = (function () {
           try {
@@ -2045,7 +2046,13 @@
           (wishStoragePersisted === true ? "已核准" : wishStoragePersisted === false ? "未核准" : "未知") + "</li>" +
           "</ul>" +
           "<p>註：刪除照片後 iOS Safari 資料庫空間採背景延遲回收，同網域估算值可能需數分鐘或重開後才下降；只要上方 IndexedDB 照片張數已歸零即代表刪除成功。</p>" +
-          '<div class="btnrow" style="margin-top:0.5rem"><button type="button" class="btn" data-storage-purge="1">清理孤兒檔與離線快取</button></div>' +
+          '<div class="btnrow" style="margin-top:0.5rem"><button type="button" class="btn" data-storage-purge="1"' +
+          (ui.storagePurging ? " disabled" : "") + ">" +
+          (ui.storagePurging ? "清理中…" : "清理孤兒檔與離線快取") + "</button></div>" +
+          (ui.storagePurgeMsg
+            ? '<p class="small" style="font-weight:700;color:var(--accent);margin:0.45rem 0 0" role="status">' +
+              esc(ui.storagePurgeMsg) + "</p>"
+            : "") +
           "<p>若資料異常，請截圖這一區給維護者。</p>");
         html += helpDetails("photo-where", "照片存在哪裡？",
           '<p>照片本體存在這支手機的 IndexedDB 大容量區（只存一份、壓縮至最長邊 1280px，避免佔滿瀏覽器空間觸發自動清除），localStorage 小容量區只放文字（清單、記帳、記錄）。儲存保護由程式自動向瀏覽器申請，不需要另外按按鈕；未核准也不影響使用（Safari 常依使用頻率決定）。匯出備份 ZIP 存到手機檔案或雲端，則是程式之外的保險，照片越多越要定期匯出。</p>');
@@ -8871,25 +8878,38 @@
         app.querySelectorAll("[data-storage-refresh]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             ui.storageMsg = "正在重新計算容量…";
-            render();
+            renderKeepScroll();
             storageEstimate.at = 0;
             refreshStorageEstimate(false).then(function () {
               ui.storageMsg = storageEstimate.error
                 ? "這個瀏覽器不提供總容量查詢，已更新本程式自己的用量計算。"
                 : "容量已更新：" + fmtDateTime(Date.now()) + "（若剛刪照片，系統背景回收可能稍後才反映在整體估算）。";
-              render();
+              renderKeepScroll();
             });
             if (!wishPhotoLoadOk) loadWishPhotos(true);
           });
         });
         app.querySelectorAll("[data-storage-purge]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            ui.storageMsg = "正在清理孤兒檔與離線快取…";
-            render();
+            if (ui.storagePurging) return;
+            ui.storagePurging = true;
+            ui.storagePurgeMsg = "正在清理孤兒檔與離線快取…";
+            ui.storageMsg = ui.storagePurgeMsg;
+            renderKeepScroll();
             purgeOrphansAndCaches().then(function (res) {
-              ui.storageMsg = "清理完成（清除孤兒檔 " + res.orphanCount + " 筆、離線快取 " + res.cacheCount +
-                " 組；你的清單、記帳與有效照片皆完整保留）。";
-              render();
+              ui.storagePurging = false;
+              var doneMsg = "✓ 清理完成（" + fmtDateTime(Date.now()) + "）：清除孤兒檔 " +
+                res.orphanCount + " 筆、離線快取 " + res.cacheCount +
+                " 組；你的清單、記帳與有效照片皆完整保留。";
+              ui.storagePurgeMsg = doneMsg;
+              ui.storageMsg = doneMsg;
+              renderKeepScroll();
+            }).catch(function () {
+              ui.storagePurging = false;
+              var errMsg = "清理過程發生異常，請重新整理後再試。";
+              ui.storagePurgeMsg = errMsg;
+              ui.storageMsg = errMsg;
+              renderKeepScroll();
             });
           });
         });

@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.8 (In-place FunPASS search without iOS auto-scroll) — Root Service Worker
-var CACHE = "okinawa-github-v2.8";
+// Okinawa Trip Assistant v2.9 (Immediate feedback under storage purge button) — Root Service Worker
+var CACHE = "okinawa-github-v2.9";
 var CORE = [
   "./",
   "./index.html",
