@@ -832,6 +832,127 @@
         color: var(--dim);
         line-height: 1.55;
       }
+      .stop-actions .stop-act-move {
+        flex: 0 0 auto;
+        min-height: 2.75rem;
+        padding: 0.4rem 0.75rem;
+        font-size: 0.92rem;
+        line-height: 1.25;
+        border-width: 3px;
+        box-shadow: 3px 3.5px 0 var(--shadow);
+        background: var(--c-yellow);
+        color: #17171c;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+      }
+      .stop-actions .stop-act-move:active {
+        transform: translate(2px, 2px);
+        box-shadow: 1px 1.5px 0 var(--shadow);
+      }
+      .stop-move-bar {
+        flex-basis: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        margin-top: 0.2rem;
+      }
+      .stop-move-bar .visit-mini:disabled {
+        opacity: 0.45;
+        cursor: default;
+        box-shadow: none;
+      }
+      .badge-moved {
+        display: inline-block;
+        flex-shrink: 0;
+        background: var(--c-purple);
+        color: #ffffff;
+        border: 2.5px solid var(--ink);
+        border-radius: var(--r-pill);
+        padding: 0.08rem 0.6rem;
+        font-family: var(--font-round);
+        font-size: 0.76rem;
+        font-weight: 900;
+        box-shadow: 2.5px 3px 0 var(--shadow);
+      }
+      .pace-line {
+        font-size: 0.92rem;
+        line-height: 1.55;
+        padding: 0.45rem 0.7rem;
+        border-radius: var(--r-box);
+        background: color-mix(in srgb, var(--c-green) 16%, var(--surface));
+        border: 2.5px dashed var(--ink);
+      }
+      .settle-switch {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.6rem;
+      }
+      .settle-switch .btn {
+        width: 100%;
+        padding: 0.55rem 0.6rem;
+      }
+      ol.footprint-list {
+        list-style: none;
+        margin: 0.75rem 0 0;
+        padding: 0;
+      }
+      li.footprint-item {
+        padding: 0.75rem 0;
+        border-top: 2.5px dashed var(--border);
+      }
+      li.footprint-item:first-child {
+        border-top: 0;
+        padding-top: 0.25rem;
+      }
+      .footprint-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+      }
+      .footprint-time {
+        font-weight: 900;
+        color: var(--accent);
+        font-size: 0.98rem;
+      }
+      .footprint-stay {
+        font-size: 0.8rem;
+        font-weight: 800;
+        padding: 0.08rem 0.55rem;
+        border-radius: var(--r-pill);
+        background: color-mix(in srgb, var(--c-sky) 22%, var(--surface));
+        border: 2px solid var(--ink);
+      }
+      .footprint-title {
+        margin: 0.25rem 0 0;
+        font-family: var(--font-round);
+        font-size: 1.08rem;
+        font-weight: 900;
+      }
+      .footprint-thumbs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.45rem;
+        margin-top: 0.5rem;
+      }
+      .footprint-thumb-btn {
+        padding: 0;
+        min-height: 0;
+        border: 2.5px solid var(--ink);
+        border-radius: 12px;
+        overflow: hidden;
+        aspect-ratio: 1 / 1;
+        background: var(--surface);
+      }
+      .footprint-thumb-btn img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
       .now-visit-card { background: color-mix(in srgb, var(--c-sky) 11%, var(--surface)); }
       .geo-prompt .wheel-item { color: inherit; }
       .geo-prompt .wheel-item.selected { color: inherit; }

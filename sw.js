@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.12 (Hide skip after check-in, clean duplicate hint, sim per-stop clear) — Root Service Worker
-var CACHE = "okinawa-github-v2.12";
+// Okinawa Trip Assistant v2.14 (Plan 1 edge-case hardening for cross-day moved stops) — Root Service Worker
+var CACHE = "okinawa-github-v2.14";
 var CORE = [
   "./",
   "./index.html",

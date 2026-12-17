@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.12";
+      var APP_VERSION = "v2.14";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -384,7 +384,7 @@
           var stop = e.stopId ? stopById(legacyStopId(e.stopId) || e.stopId) : null;
           return {
             id: cleanId(e.id, i), day: e.day,
-            stopId: stop && stop.day === e.day ? stop.id : null,
+            stopId: stop ? stop.id : null,
             amountJpy: Math.round(Number(e.amountJpy)),
             category: CATEGORIES.indexOf(e.category) >= 0 ? e.category : "其他",
             payment: e.payment === "刷卡" ? "刷卡" : "現金",
@@ -471,6 +471,24 @@
           });
         }
         obj.skipped = skipped;
+        var dayOrder = {};
+        if (obj.dayOrder && typeof obj.dayOrder === "object" && !Array.isArray(obj.dayOrder)) {
+          var seenOrd = {};
+          DAYS.forEach(function (d) {
+            var arr = obj.dayOrder[d.day];
+            if (!Array.isArray(arr)) return;
+            var cleaned = [];
+            arr.forEach(function (sid) {
+              var st = stopById(legacyStopId(sid) || sid);
+              if (st && !seenOrd[st.id]) {
+                seenOrd[st.id] = true;
+                cleaned.push(st.id);
+              }
+            });
+            dayOrder[d.day] = cleaned;
+          });
+        }
+        obj.dayOrder = Object.keys(dayOrder).length ? dayOrder : {};
         if (!obj.geoTrack || typeof obj.geoTrack !== "object" || !stopById(obj.geoTrack.stopId) ||
             ["candidate", "inside", "exiting"].indexOf(obj.geoTrack.phase) < 0)
           obj.geoTrack = null;
@@ -550,7 +568,7 @@
         schemaVersion: 2, _rev: 0, _savedAt: 0,
         delays: {}, expenses: [], rate: null, manualRate: null, wishlist: {},
         geoEnabled: false, geoVisits: {}, geoTrack: null, geoPrompts: [], geoRadius: {},
-        skipped: {}, myPhotos: []
+        skipped: {}, dayOrder: {}, myPhotos: []
       };
       var storageOk = true;      // result of the most recent save attempt
       var saveState = { at: null, failed: false, loadedExisting: false };
@@ -587,6 +605,8 @@
       if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
       if (!store.skipped || typeof store.skipped !== "object" || Array.isArray(store.skipped))
         store.skipped = {};
+      if (!store.dayOrder || typeof store.dayOrder !== "object" || Array.isArray(store.dayOrder))
+        store.dayOrder = {};
       if (!Array.isArray(store.expenses)) store.expenses = [];
       if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
       store.myPhotos = store.myPhotos.filter(function (p) {
@@ -746,7 +766,7 @@
         expNote: "",
         zoom: null,
         phrase: null,
-        openDelaySort: null,
+        openDelayId: null,
         openListId: null,
         wishInputs: {}, // keyed by stopId|category so drafts never leak across stops
         wishDraftList: {},       // wishKey -> [{ id, photo, persisted }] (supports multi-photo pick)
@@ -804,6 +824,9 @@
         simVisits: {},
         simDelays: {},
         simSkipped: {},
+        simOrder: {},
+        settleView: "money",
+        planNotice: null,
         simNotice: null,
         resetNotice: null,
         resetConfirmFull: false,
@@ -1041,7 +1064,218 @@
         }
       }
 
-      function dayStops(day) { return STOPS.filter(function (s) { return s.day === day; }); }
+      // ---- Non-destructive dynamic day/order scheduling layer ----
+      var effDaysCache = null;
+      var schedCache = {};
+      function clearSchedCache() { schedCache = {}; effDaysCache = null; }
+      function activeDayOrderMap() {
+        return ui.simEnabled ? ui.simOrder : store.dayOrder;
+      }
+      function getEffDays() {
+        if (effDaysCache) return effDaysCache;
+        var raw = activeDayOrderMap();
+        var hasCustom = !!(raw && typeof raw === "object" && Object.keys(raw).length > 0);
+        var byDay = {}, stopDay = {}, stopIdx = {}, assigned = {};
+        DAYS.forEach(function (d) { byDay[d.day] = []; });
+        if (hasCustom) {
+          DAYS.forEach(function (d) {
+            var arr = Array.isArray(raw[d.day]) ? raw[d.day] : null;
+            if (!arr) return;
+            arr.forEach(function (sid) {
+              var st = stopById(sid);
+              if (st && !assigned[st.id]) {
+                assigned[st.id] = true;
+                byDay[d.day].push(st);
+                stopDay[st.id] = d.day;
+                stopIdx[st.id] = byDay[d.day].length - 1;
+              }
+            });
+          });
+          STOPS.forEach(function (st) {
+            if (!assigned[st.id]) {
+              assigned[st.id] = true;
+              if (!byDay[st.day]) byDay[st.day] = [];
+              byDay[st.day].push(st);
+              stopDay[st.id] = st.day;
+              stopIdx[st.id] = byDay[st.day].length - 1;
+            }
+          });
+        } else {
+          STOPS.forEach(function (st) {
+            if (!byDay[st.day]) byDay[st.day] = [];
+            byDay[st.day].push(st);
+            stopDay[st.id] = st.day;
+            stopIdx[st.id] = byDay[st.day].length - 1;
+          });
+        }
+        effDaysCache = { byDay: byDay, stopDay: stopDay, stopIdx: stopIdx, hasCustom: hasCustom };
+        return effDaysCache;
+      }
+      function dayStops(day) {
+        return (getEffDays().byDay[day] || []).slice();
+      }
+      function stopDayOf(stop) {
+        if (!stop) return "";
+        return getEffDays().stopDay[stop.id] || stop.day;
+      }
+      function stopPosOf(stop) {
+        if (!stop) return 0;
+        var idx = getEffDays().stopIdx[stop.id];
+        return idx != null ? idx : stop.sort;
+      }
+      function isStopMoved(stop) {
+        return !!(stop && stopDayOf(stop) !== stop.day);
+      }
+      function movedStopCount() {
+        var n = 0;
+        STOPS.forEach(function (s) { if (isStopMoved(s)) n++; });
+        return n;
+      }
+      function isDayOrderCustomFor(orderMap) {
+        if (!orderMap || typeof orderMap !== "object" || !Object.keys(orderMap).length) return false;
+        for (var di = 0; di < DAYS.length; di++) {
+          var d = DAYS[di].day;
+          var orig = STOPS.filter(function (s) { return s.day === d; }).map(function (s) { return s.id; });
+          var cur = Array.isArray(orderMap[d]) ? orderMap[d] : orig;
+          if (cur.length !== orig.length) return true;
+          for (var i = 0; i < orig.length; i++) if (cur[i] !== orig[i]) return true;
+        }
+        return false;
+      }
+      function commitDayOrder(nextByDayIds) {
+        var clean = isDayOrderCustomFor(nextByDayIds) ? nextByDayIds : {};
+        if (ui.simEnabled) {
+          ui.simOrder = clean;
+          clearSchedCache();
+        } else {
+          store.dayOrder = clean;
+          save();
+        }
+      }
+      function snapshotDayOrderIds() {
+        var eff = getEffDays();
+        var map = {};
+        DAYS.forEach(function (d) {
+          map[d.day] = (eff.byDay[d.day] || []).map(function (s) { return s.id; });
+        });
+        return map;
+      }
+      function tripPhase() {
+        var today = effectiveTodayStr();
+        var beforeTrip = today < "2027-04-12";
+        var afterTrip = today > "2027-04-17";
+        return { today: today, beforeTrip: beforeTrip, afterTrip: afterTrip, inTrip: !beforeTrip && !afterTrip };
+      }
+      function canMoveStopToToday(stop) {
+        var tp = tripPhase();
+        if (!tp.inTrip || !stop || stop.fixed || hasVisitRecord(stop)) return false;
+        return stopDayOf(stop) !== tp.today;
+      }
+      function moveStopToToday(stopId) {
+        var stop = stopById(stopId);
+        var tp = tripPhase();
+        if (!stop || !canMoveStopToToday(stop)) return false;
+        var fromDay = stopDayOf(stop);
+        var toDay = tp.today;
+        var map = snapshotDayOrderIds();
+        map[fromDay] = (map[fromDay] || []).filter(function (id) { return id !== stop.id; });
+        // Smart insertion: right after the currently open or last departed stop today;
+        // if none yet, right before the first upcoming stop by current clock.
+        var toStops = dayStops(toDay);
+        var insertIdx = toStops.length;
+        var lastAnchorIdx = -1;
+        toStops.forEach(function (st, idx) {
+          var v = visitOf(st);
+          if (v && (v.arrivedAt || v.departedAt)) lastAnchorIdx = idx;
+        });
+        if (lastAnchorIdx >= 0) {
+          insertIdx = lastAnchorIdx + 1;
+        } else {
+          var now = nowMs();
+          for (var i = 0; i < toStops.length; i++) {
+            if (!isSkipped(toStops[i]) && stopInstant(toStops[i]) > now) {
+              insertIdx = i;
+              break;
+            }
+          }
+        }
+        var destArr = (map[toDay] || []).filter(function (id) { return id !== stop.id; });
+        destArr.splice(Math.max(0, Math.min(destArr.length, insertIdx)), 0, stop.id);
+        map[toDay] = destArr;
+        // Clear any skipped flag or old delay anchor on this stop
+        var skipMap = ui.simEnabled ? ui.simSkipped : store.skipped;
+        if (skipMap[stop.id]) delete skipMap[stop.id];
+        var oldD = delayOf(fromDay);
+        if (oldD && oldD.anchorId === stop.id) {
+          if (ui.simEnabled) delete ui.simDelays[fromDay];
+          else delete store.delays[fromDay];
+        }
+        commitDayOrder(map);
+        ui.day = toDay;
+        ui.openDelayId = null;
+        ui.planNotice = "已將「" + stop.title + "」從 " + stop.day.slice(5).replace("-", "/") +
+          " 移到今天（第 " + (insertIdx + 1) + " 站）；已自動估算車程，現在可打卡與控管停留時間。";
+        return true;
+      }
+      function restoreStopToOriginalDay(stopId) {
+        var stop = stopById(stopId);
+        if (!stop || !isStopMoved(stop) || hasVisitRecord(stop)) return false;
+        var fromDay = stopDayOf(stop);
+        var origDay = stop.day;
+        var map = snapshotDayOrderIds();
+        map[fromDay] = (map[fromDay] || []).filter(function (id) { return id !== stop.id; });
+        var origArr = (map[origDay] || []).filter(function (id) { return id !== stop.id; });
+        var insertIdx = origArr.length;
+        for (var i = 0; i < origArr.length; i++) {
+          var st = stopById(origArr[i]);
+          if (st && st.day === origDay && st.sort > stop.sort) { insertIdx = i; break; }
+        }
+        origArr.splice(insertIdx, 0, stop.id);
+        map[origDay] = origArr;
+        var oldD = delayOf(fromDay);
+        if (oldD && oldD.anchorId === stop.id) {
+          if (ui.simEnabled) delete ui.simDelays[fromDay];
+          else delete store.delays[fromDay];
+        }
+        commitDayOrder(map);
+        ui.openDelayId = null;
+        ui.planNotice = "已將「" + stop.title + "」移回原定日期（" + origDay.slice(5).replace("-", "/") + "）。";
+        return true;
+      }
+      function reorderStopInDay(stopId, delta) {
+        var stop = stopById(stopId);
+        if (!stop || stop.fixed || hasVisitRecord(stop)) return false;
+        var d = stopDayOf(stop);
+        var map = snapshotDayOrderIds();
+        var arr = (map[d] || []).slice();
+        var idx = arr.indexOf(stop.id);
+        var nextIdx = idx + delta;
+        if (idx < 0 || nextIdx < 0 || nextIdx >= arr.length) return false;
+        var neighbor = stopById(arr[nextIdx]);
+        if (neighbor && hasVisitRecord(neighbor)) return false;
+        arr.splice(idx, 1);
+        arr.splice(nextIdx, 0, stop.id);
+        map[d] = arr;
+        commitDayOrder(map);
+        return true;
+      }
+      // Dynamic offline travel time between any two stops:
+      // exact travelMin if originally consecutive on the same day,
+      // otherwise Okinawa Haversine road-tortuosity estimate.
+      function travelBetween(a, b) {
+        if (!a || !b) return { min: 0, estimated: false, km: null };
+        var km = distKm(a, b);
+        if (a.day === b.day && b.seq === a.seq + 1 && a.travelMin != null) {
+          return { min: a.travelMin, estimated: false, km: km };
+        }
+        if (km == null) return { min: a.travelMin != null ? a.travelMin : 15, estimated: true, km: null };
+        if (km < 0.05) return { min: 0, estimated: true, km: km };
+        if (km <= 0.2) return { min: Math.max(2, Math.round(km * 1000 / 70)), estimated: true, km: km };
+        var roadKm = km * 1.35;
+        var speedKmh = km < 5 ? 24 : km < 20 ? 34 : 46;
+        var estMin = Math.max(5, Math.round((roadKm / speedKmh) * 60));
+        return { min: estMin, estimated: true, km: km };
+      }
       function delayOf(day) {
         if (ui.simEnabled) return ui.simDelays[day] || { fromSort: 0, offsetMin: 0, anchorId: null };
         return store.delays[day] || { fromSort: 0, offsetMin: 0, anchorId: null };
@@ -1059,12 +1293,19 @@
         if (hasVisitRecord(stop)) return false;
         return true;
       }
-      // Actual arrival/departure minutes (JST) for a stop, from the
-      // check-in records (simulation records stay separate).
-      function actualMinOf(stop) {
+      function stopPlannedDuration(stop) {
+        if (!stop) return 0;
+        if (stop.endMin != null) return Math.max(0, stop.endMin - stop.startMin);
+        return isStopMoved(stop) ? 45 : 0;
+      }
+      // Actual arrival/departure minutes (JST) for a stop, verified against
+      // the stop's effective day so wrong-day timestamps never corrupt a day.
+      function actualMinOf(stop, forDay) {
         var v = visitOf(stop);
+        var expectDay = forDay || stopDayOf(stop);
         function toMinOf(ms) {
           if (!ms) return null;
+          if (expectDay && geoJstDay(ms) !== expectDay) return null;
           var d = new Date(ms + 9 * 3600000);
           return d.getUTCHours() * 60 + d.getUTCMinutes();
         }
@@ -1073,63 +1314,74 @@
           departure: v ? toMinOf(v.departedAt) : null
         };
       }
-      // Ripple (連鎖推算) schedule for one day — same engine as the MVP
-      // version (timeline.ts): adjusted start = max(planned start,
-      // previous adjusted/actual end + travel), so gaps and
-      // cannot-leave-early stops absorb delay instead of passing it
-      // through. A manual delay offset anchors at fromSort; after a
-      // cannot-leave-early stop the offset no longer applies. Deadline
-      // （期限型） stops are not anchors: they shift with the chain and
-      // warn when projected late. Skipped stops leave the chain and
-      // pull later planned times earlier by duration + onward travel.
-      var schedCache = {};
-      function clearSchedCache() { schedCache = {}; }
+      // Ripple (連鎖推算) schedule for one day: supports skipped stops,
+      // reordered stops, and cross-day moved stops with dynamic travel times.
       function scheduleForDay(day, delayOverride, skippedOverride) {
         if (!delayOverride && !skippedOverride && schedCache[day]) return schedCache[day];
         var stops = dayStops(day);
         var delay = delayOverride || delayOf(day);
         var out = {};
-        var prevEnd = null, prevTravel = 0, skipSaving = 0;
+        var prevEnd = null, prevStop = null, skipSaving = 0;
         var offsetActive = !!(delay && delay.offsetMin);
-        var anchorSort = delay ? delay.fromSort : 0;
-        if (delay && delay.anchorId) {
-          var anc = stopById(delay.anchorId);
-          if (anc && anc.day === day) anchorSort = anc.sort;
+        var anchorIdx = -1;
+        if (offsetActive) {
+          if (delay.anchorId) {
+            for (var ai = 0; ai < stops.length; ai++) {
+              if (stops[ai].id === delay.anchorId) { anchorIdx = ai; break; }
+            }
+          }
+          if (anchorIdx < 0 && delay.fromSort != null) {
+            for (var aj = 0; aj < stops.length; aj++) {
+              if (stops[aj].sort === delay.fromSort && stops[aj].day === day) { anchorIdx = aj; break; }
+            }
+          }
+          if (anchorIdx < 0) offsetActive = false;
         }
-        stops.forEach(function (s) {
-          var duration = Math.max(0, (s.endMin != null ? s.endMin : s.startMin) - s.startMin);
+        stops.forEach(function (s, idx) {
+          var isMovedHere = s.day !== day;
+          var duration = isMovedHere
+            ? (s.endMin != null ? Math.max(15, s.endMin - s.startMin) : 45)
+            : Math.max(0, (s.endMin != null ? s.endMin : s.startMin) - s.startMin);
           var plannedEndBase = s.endMin != null ? s.endMin : s.startMin;
           var skipped = skippedOverride ? !!skippedOverride[s.id] : isSkipped(s);
-          var actual = actualMinOf(s);
+          var actual = actualMinOf(s, day);
           if (skipped) {
             out[s.id] = {
               start: s.startMin, end: plannedEndBase,
               shiftStart: 0, shiftEnd: 0, earliestArrival: null,
               chainEnd: prevEnd != null ? prevEnd : plannedEndBase,
-              skipped: true
+              skipped: true, isMoved: isMovedHere, duration: duration
             };
-            skipSaving += duration + (s.travelMin || 0);
+            if (!isMovedHere) skipSaving += duration + (s.travelMin || 0);
             return;
           }
-          var earliest = prevEnd == null ? null : prevEnd + prevTravel;
-          var isAnchor = offsetActive && s.sort === anchorSort;
-          var afterAnchor = offsetActive && s.sort > anchorSort;
+          var segTravel = prevStop ? travelBetween(prevStop, s).min : 0;
+          var earliest = prevEnd == null ? null : prevEnd + segTravel;
+          var isAnchor = offsetActive && idx === anchorIdx;
+          var afterAnchor = offsetActive && idx > anchorIdx;
           var start;
-          if (s.fixed) {
+          if (s.fixed && !isMovedHere) {
             start = s.startMin;
             skipSaving = 0; // fixed stop resets accumulated skip savings
           } else if (actual.arrival != null) {
             start = actual.arrival;
+          } else if (isMovedHere) {
+            if (earliest != null) start = earliest;
+            else {
+              var nextOrig = null;
+              for (var ni = idx + 1; ni < stops.length; ni++) {
+                if (stops[ni].day === day && !isSkipped(stops[ni])) { nextOrig = stops[ni]; break; }
+              }
+              start = nextOrig ? Math.max(420, nextOrig.startMin - duration - travelBetween(s, nextOrig).min) : s.startMin;
+            }
           } else {
             var planned = s.startMin - skipSaving;
             if (isAnchor && s.endMin == null) {
-              // Point-in-time stop (no end): delay shifts start directly
               var targetStart = planned + delay.offsetMin;
               start = delay.offsetMin >= 0
                 ? Math.max(targetStart, earliest != null ? earliest : targetStart)
                 : (earliest != null ? Math.max(targetStart, Math.min(planned, earliest)) : targetStart);
             } else if (afterAnchor && delay.offsetMin < 0) {
-              // Early departure from anchor pulls subsequent stops earlier up to |offsetMin|
               var pulled = planned + delay.offsetMin;
               start = earliest != null
                 ? Math.min(planned, Math.max(pulled, earliest))
@@ -1139,10 +1391,11 @@
             }
           }
           var projectedEnd = start + duration;
-          if (isAnchor && s.endMin != null) {
-            // Adjusting departure at THIS stop (works for both +delay and -early, and even if a fixed activity ran late)
+          if (isAnchor && (s.endMin != null || isMovedHere)) {
             if (s.fixed) {
               if (delay.offsetMin > 0) projectedEnd = plannedEndBase + delay.offsetMin;
+            } else if (isMovedHere) {
+              projectedEnd = Math.max(start, start + duration + delay.offsetMin);
             } else {
               var targetEnd = plannedEndBase - skipSaving + delay.offsetMin;
               projectedEnd = delay.offsetMin >= 0
@@ -1153,36 +1406,39 @@
           var end = (actual.departure != null && actual.departure >= start)
             ? actual.departure : projectedEnd;
           var chainEnd = actual.departure != null ? actual.departure : end;
-          // Fixed stop absorbs ripple AFTER its own departure is calculated
-          if (s.fixed) {
+          if (s.fixed && !isMovedHere) {
             offsetActive = false;
             skipSaving = 0;
           }
           out[s.id] = {
             start: start, end: end,
-            shiftStart: start - s.startMin,
-            shiftEnd: end - plannedEndBase,
-            earliestArrival: earliest, chainEnd: chainEnd, skipped: false
+            shiftStart: isMovedHere ? 0 : (start - s.startMin),
+            shiftEnd: isMovedHere ? (isAnchor ? delay.offsetMin : 0) : (end - plannedEndBase),
+            earliestArrival: earliest, chainEnd: chainEnd, skipped: false,
+            isMoved: isMovedHere, duration: duration
           };
           prevEnd = chainEnd;
-          prevTravel = s.travelMin || 0;
+          prevStop = s;
         });
         if (!delayOverride && !skippedOverride) schedCache[day] = out;
         return out;
       }
       function schedOf(stop) {
-        return scheduleForDay(stop.day)[stop.id] ||
-          { start: stop.startMin, end: stop.endMin != null ? stop.endMin : stop.startMin, shiftStart: 0, shiftEnd: 0, skipped: false };
+        var d = stopDayOf(stop);
+        return scheduleForDay(d)[stop.id] ||
+          { start: stop.startMin, end: stop.endMin != null ? stop.endMin : stop.startMin, shiftStart: 0, shiftEnd: 0, skipped: false, isMoved: false, duration: stopPlannedDuration(stop) };
       }
       function adjOf(stop) { return schedOf(stop).shiftStart; }
       function adjEndOf(stop) { return schedOf(stop).shiftEnd; }
       // Would a delay anchored at `stop` change any later stop (or break
       // a fixed/deadline time)? Used to avoid prompting when slack absorbs it.
       function delayHasImpact(stop, offsetMin) {
-        var stops = dayStops(stop.day);
-        var withDelay = scheduleForDay(stop.day,
+        var d = stopDayOf(stop);
+        var stops = dayStops(d);
+        var pos = stopPosOf(stop);
+        var withDelay = scheduleForDay(d,
           { anchorId: stop.id, fromSort: stop.sort, offsetMin: offsetMin });
-        for (var i = stop.sort + 1; i < stops.length; i++) {
+        for (var i = pos + 1; i < stops.length; i++) {
           var s = stops[i];
           if (withDelay[s.id] && withDelay[s.id].shiftStart !== 0) return true;
           if (s.fixed || s.deadlineMin != null) {
@@ -2431,18 +2687,21 @@
       function warningsFor(stops) {
         var warnings = {};
         if (!stops.length) return warnings;
-        var sched = scheduleForDay(stops[0].day);
+        var day = stopDayOf(stops[0]);
+        var sched = scheduleForDay(day);
         var active = stops.filter(function (s) { return !isSkipped(s); });
         active.forEach(function (s, i) {
+          if (isStopMoved(s)) return; // moved-in stop has no deadline from its old day
           var kind = s.deadlineMin != null ? (s.deadlineKind || "arrive")
             : s.fixed ? "arrive" : null;
           var limit = s.deadlineMin != null ? s.deadlineMin
             : s.fixed ? s.startMin : null;
           if (kind == null || limit == null) return;
-          var actual = actualMinOf(s);
+          var actual = actualMinOf(s, day);
           if (actual.departure != null) return;
           var sc = sched[s.id] || {};
           var prev = i > 0 ? active[i - 1] : null;
+          var prevDrive = prev ? travelBetween(prev, s).min : 0;
           var limitLabel = (s.fixed && s.deadlineMin != null)
             ? "集合時間 " + fmt(limit)
             : s.fixed ? "固定時間 " + fmt(limit)
@@ -2470,7 +2729,7 @@
             warnings[s.id] = "依目前推算，預估 " + fmt(proj) + " 才抵達，比" +
               limitLabel + "晚 " + (proj - limit) + " 分！" +
               (prev
-                ? "最晚 " + fmt(limit - (prev.travelMin || 0)) +
+                ? "最晚 " + fmt(limit - prevDrive) +
                   " 要從「" + prev.title + "」出發。"
                 : "後續行程會順延。");
           }
@@ -2891,20 +3150,22 @@
       function fmtKm(km) { return km < 1 ? Math.round(km * 1000) + " 公尺" : (Math.round(km * 10) / 10) + " 公里"; }
       // Segment description between consecutive stops (MVP segmentLabel).
       function segmentLabel(a, b) {
-        var km = distKm(a, b);
-        var travel = a.travelMin;
+        var tb = travelBetween(a, b);
+        var km = tb.km;
+        var travel = tb.min;
         if (km != null && km < 0.05) {
           if (b.title.indexOf("唐吉訶德") >= 0)
             return "同一棟（飯店 1–2 樓，搭電梯下樓即可，不用開車）";
-          return travel != null && travel > 0
+          return travel > 0
             ? "同一地點，移動約 " + travel + " 分（不用開車）"
             : "同一地點，不用開車";
         }
-        if (km != null && km <= 0.2 && travel != null && travel <= 10)
+        if (km != null && km <= 0.2 && travel <= 10)
           return "步行約 " + Math.round(km * 1000) + " 公尺 · 約 " + travel + " 分";
         var parts = [];
         if (km != null) parts.push("直線約 " + fmtKm(km));
-        if (travel != null) parts.push("車程約 " + travel + " 分");
+        if (travel != null)
+          parts.push((tb.estimated ? "預估車程約 " + travel + " 分（距離估算）" : "車程約 " + travel + " 分"));
         return parts.join(" · ");
       }
       function distFromMeKm(s) {
@@ -2912,11 +3173,11 @@
         if (!fix || s.lat == null) return null;
         return distKm({ lat: fix.lat, lng: fix.lng }, s);
       }
-      // Absolute instant (ms) of a stop's adjusted start/end, JST wall clock.
+      // Absolute instant (ms) of a stop's adjusted start/end on its effective day (JST).
       function stopInstant(stop, useEnd) {
         var sc = schedOf(stop);
         var mins = useEnd ? sc.end : sc.start;
-        return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+        return Date.parse(stopDayOf(stop) + "T00:00:00+09:00") + mins * 60000;
       }
       // Countdown baseline = Day 1 first stop (2027-04-12 12:10 JST),
       // same as the MVP version.
@@ -2929,66 +3190,85 @@
         if (h > 0) return h + " 小時 " + m + " 分";
         return m + " 分鐘";
       }
+      function fmtDurationMin(mins) {
+        var m = Math.max(0, Math.round(mins || 0));
+        var h = Math.floor(m / 60), r = m % 60;
+        if (h > 0 && r > 0) return h + " 小時 " + r + " 分";
+        if (h > 0) return h + " 小時";
+        return r + " 分鐘";
+      }
       // Actual check-in record for a stop (simulation records stay in
       // memory and never touch the real ones).
       function visitOf(stop) {
         return ui.simEnabled ? (ui.simVisits[stop.id] || null) : geoVisit(stop.id);
       }
+      // Day-scoped progress engine: during trip days, tracks ONLY today's
+      // effective schedule (including stops moved into today), so check-ins
+      // on other days can never jump past today's itinerary.
       function nowNext() {
         var now = nowMs();
-        var sorted = STOPS.filter(function (s) { return !isSkipped(s); })
-          .slice().sort(function (a, b) { return stopInstant(a) - stopInstant(b); });
-        var next = null, current = null;
-        // Actual progress wins over the clock: a stop already recorded
-        // as departed is done and must never come back as current/next
-        // (leaving OTS early used to bounce the big button back to
-        // 「我到了（OTS）」 instead of advancing to BIG EXPRESS), and a
-        // stop recorded as arrived but not yet departed is where the
-        // user is, even outside its scheduled window.
-        var open = null, lastDoneIdx = -1;
-        sorted.forEach(function (s, i) {
+        var effToday = effectiveTodayStr();
+        var isTripDay = DAYS.some(function (d) { return d.day === effToday; });
+        var sorted = [];
+        DAYS.forEach(function (d) {
+          dayStops(d.day).forEach(function (s) {
+            if (!isSkipped(s)) sorted.push(s);
+          });
+        });
+        if (!isTripDay) {
+          var firstUpcoming = sorted.filter(function (s) { return stopInstant(s) > now; })[0] || null;
+          return { now: now, current: null, next: firstUpcoming, prevDone: null, sorted: sorted };
+        }
+        var todayList = dayStops(effToday).filter(function (s) { return !isSkipped(s); });
+        var current = null, next = null, open = null, lastDoneIdx = -1, prevDone = null;
+        todayList.forEach(function (s, i) {
           var v = visitOf(s);
           if (!v) return;
-          if (v.departedAt) { if (i > lastDoneIdx) lastDoneIdx = i; }
-          else if (v.arrivedAt && (!open || v.arrivedAt > visitOf(open).arrivedAt)) open = s;
+          if (v.departedAt) {
+            if (i > lastDoneIdx) { lastDoneIdx = i; prevDone = s; }
+          } else if (v.arrivedAt && (!open || v.arrivedAt > visitOf(open).arrivedAt)) {
+            open = s;
+          }
         });
         if (open) {
           current = open;
         } else {
-          sorted.forEach(function (s, i) {
-            if (i <= lastDoneIdx) return; // at/before the last departed stop: already passed
+          todayList.forEach(function (s, i) {
+            if (i <= lastDoneIdx) return;
             var start = stopInstant(s);
-            var end = s.endMin != null ? stopInstant(s, true)
-              : (sorted[i + 1] ? stopInstant(sorted[i + 1]) : start + 3600000);
+            var end = (s.endMin != null || isStopMoved(s)) ? stopInstant(s, true)
+              : (todayList[i + 1] ? stopInstant(todayList[i + 1]) : start + 3600000);
             if (start <= now && now < end) current = s;
           });
         }
         if (current) {
-          // Next is simply the following not-yet-departed stop, even if
-          // its scheduled start has already passed (late departure).
-          var curIdx = sorted.indexOf(current);
-          for (var i = curIdx + 1; i < sorted.length && !next; i++) {
-            var cv = visitOf(sorted[i]);
-            if (!(cv && cv.departedAt)) next = sorted[i];
+          var curIdx = todayList.indexOf(current);
+          for (var i = curIdx + 1; i < todayList.length && !next; i++) {
+            var cv = visitOf(todayList[i]);
+            if (!(cv && cv.departedAt)) next = todayList[i];
           }
         } else {
-          sorted.forEach(function (s, i) {
-            if (next || i <= lastDoneIdx) return;
-            var v = visitOf(s);
-            if (v && v.departedAt) return;
-            if (stopInstant(s) > now) next = s;
-          });
-          if (!next && lastDoneIdx >= 0) {
-            // Everything ahead already started on paper (very late
-            // departure, or clicking through in simulation): still
-            // advance to the following not-yet-departed stop.
-            for (var j = lastDoneIdx + 1; j < sorted.length && !next; j++) {
-              var jv = visitOf(sorted[j]);
-              if (!(jv && jv.departedAt)) next = sorted[j];
+          for (var k = lastDoneIdx + 1; k < todayList.length && !next; k++) {
+            var kv = visitOf(todayList[k]);
+            if (kv && kv.departedAt) continue;
+            if (stopInstant(todayList[k]) > now) next = todayList[k];
+          }
+          if (!next) {
+            for (var j = lastDoneIdx + 1; j < todayList.length && !next; j++) {
+              var jv = visitOf(todayList[j]);
+              if (!(jv && jv.departedAt)) next = todayList[j];
             }
           }
         }
-        return { now: now, current: current, next: next, sorted: sorted };
+        // If today's stops are all finished, preview the first stop of the next day.
+        if (!next) {
+          var di = -1;
+          DAYS.forEach(function (d, idx) { if (d.day === effToday) di = idx; });
+          if (di >= 0 && di + 1 < DAYS.length) {
+            next = dayStops(DAYS[di + 1].day).filter(function (s) { return !isSkipped(s); })[0] || null;
+          }
+        }
+        return { now: now, current: current, next: next, prevDone: prevDone, sorted: sorted };
       }
       function dayLabel(day) {
         var d = DAYS.filter(function (x) { return x.day === day; })[0];
@@ -3069,8 +3349,13 @@
         return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(ms));
       }
       function geoOriginalInstant(stop, useEnd) {
+        var d = stopDayOf(stop);
+        if (isStopMoved(stop)) {
+          var sc = schedOf(stop);
+          return Date.parse(d + "T00:00:00+09:00") + (useEnd ? sc.end : sc.start) * 60000;
+        }
         var mins = (useEnd && stop.endMin != null) ? stop.endMin : stop.startMin;
-        return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+        return Date.parse(d + "T00:00:00+09:00") + mins * 60000;
       }
       function geoRenderKeepScroll() {
         var y = window.scrollY || 0;
@@ -3188,11 +3473,11 @@
         var plannedEnd = stop.endMin != null ? geoOriginalInstant(stop, true) : null;
         var suggested;
         if (plannedEnd != null && plannedEnd >= minAt && plannedEnd <= maxAt) suggested = plannedEnd;
-        else if (opts.laterStop) suggested = opts.firstOutsideAt - (stop.travelMin || 0) * 60000;
+        else if (opts.laterStop) suggested = opts.firstOutsideAt - travelBetween(stop, opts.laterStop).min * 60000;
         else suggested = minAt + (maxAt - minAt) / 2;
         suggested = geoClampMs(geoRound5(suggested), minAt, maxAt);
         return geoQueueConfirm({
-          kind: "departure-confirm", stopId: stop.id, day: stop.day,
+          kind: "departure-confirm", stopId: stop.id, day: stopDayOf(stop),
           arrivedAt: opts.arrivedAt || null,
           candidateLeft: !!opts.candidateLeft,
           lastInsideAt: lastInsideAt, firstOutsideAt: opts.firstOutsideAt,
@@ -3202,12 +3487,13 @@
         });
       }
       function geoPromptOffsetMin(stop, departedAt) {
-        if (stop.endMin == null) return null;
+        if (stop.endMin == null && !isStopMoved(stop)) return null;
         if (departedAt < geoOriginalInstant(stop, false)) return null; // left before it began: no pull
-        if (stop.sort + 1 >= dayStops(stop.day).length) return null;
+        var d = stopDayOf(stop);
+        if (stopPosOf(stop) + 1 >= dayStops(d).length) return null;
         var offsetMin = Math.round((departedAt - geoOriginalInstant(stop, true)) / 60000);
         if (Math.abs(offsetMin) < 3 || Math.abs(offsetMin) > 360) return null;
-        var current = delayOf(stop.day);
+        var current = delayOf(d);
         if (current.offsetMin === offsetMin && current.anchorId === stop.id) return null;
         return offsetMin;
       }
@@ -3311,7 +3597,7 @@
           return !(p.stopId === stop.id && (!p.kind || p.kind === "delay"));
         });
         store.geoPrompts.push({
-          kind: "delay", stopId: stop.id, day: stop.day, departedAt: departedAt,
+          kind: "delay", stopId: stop.id, day: stopDayOf(stop), departedAt: departedAt,
           offsetMin: offsetMin, fromSort: stop.sort, anchorId: stop.id, createdAt: Date.now()
         });
         return true;
@@ -3385,7 +3671,7 @@
           if (store.geoTrack && store.geoTrack.stopId === stop.id) store.geoTrack = null;
           var offsetMin = geoPromptOffsetMin(stop, chosen);
           if (action === "departure-shift" && offsetMin != null) {
-            store.delays[stop.day] = {
+            store.delays[stopDayOf(stop)] = {
               fromSort: stop.sort, anchorId: stop.id,
               offsetMin: Math.max(-180, Math.min(600, offsetMin))
             };
@@ -3499,10 +3785,10 @@
           if (action === "depart") {
             if (sv.departedAt) { ui.geoNotice = "模擬模式：「" + stop.title + "」已記錄離開。"; return false; }
             sv.departedAt = now;
-            var simOffset = (stop.endMin != null && now >= geoOriginalInstant(stop, false))
+            var simOffset = ((stop.endMin != null || isStopMoved(stop)) && now >= geoOriginalInstant(stop, false))
               ? Math.round((now - geoOriginalInstant(stop, true)) / 60000) : null;
             if (simOffset != null && Math.abs(simOffset) >= 3 && Math.abs(simOffset) <= 360) {
-              ui.simDelays[stop.day] = { fromSort: stop.sort, anchorId: stop.id, offsetMin: simOffset };
+              ui.simDelays[stopDayOf(stop)] = { fromSort: stop.sort, anchorId: stop.id, offsetMin: simOffset };
               ui.geoNotice = "模擬模式：已記錄離開「" + stop.title + "」" + jstTime(new Date(now)) +
                 "，" + delayText(simOffset) + "，模擬時間軸已連鎖推算（空檔與不可提早離開站吸收延誤）。";
             } else {
@@ -3609,7 +3895,7 @@
             '<span class="dim">（改時間或清除在「行程」分頁卡片上）</span></p>';
         } else {
           var isDeparture = !!(v && v.arrivedAt);
-          var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
+          var isToday = ui.simEnabled || effectiveTodayStr() === stopDayOf(s);
           var confirming = ui.visitConfirmId === s.id && !isToday;
           html += '<button type="button" class="btn-visit' + (isDeparture ? " leave" : "") +
             '" data-visit-manual="' + (isDeparture ? "depart" : "arrive") +
@@ -3633,45 +3919,74 @@
         html += "</div>";
         return html;
       }
-      // Compact single-row 3-button bar for 行程 cards:
-      // [ 我到了／我離開了 ] [ Google 導航（藍） ] [ 略過／取消略過 ]
+      // Unified stop action bar for 行程 cards:
+      // - Pre-trip / post-trip (non-sim): [ Google 導航 ] only (no accidental check-in or skip)
+      // - In-trip (or sim), TODAY's stop: [ 我到了／我離開了 ] [ Google 導航 ] [ 略過 ]
+      // - In-trip (or sim), OTHER day's stop: [ Google 導航 ] [ 移到今天 ]
       function renderStopActions(s) {
         var skipped = isSkipped(s);
-        var v = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
+        var v = visitOf(s);
+        var tp = tripPhase();
+        var effDay = stopDayOf(s);
+        var isTodayStop = tp.inTrip && effDay === tp.today;
+        var moved = isStopMoved(s);
         var html = '<div class="stop-actions">';
         var hintHtml = "";
         if (skipped) {
-          hintHtml = '<p class="visit-hint">已略過此站，後續已提早；按「取消略過」恢復後才能打卡。</p>';
-        } else if (!(v && v.departedAt)) {
+          hintHtml = '<p class="visit-hint">已略過此站，後續已提早；按「取消略過」恢復。</p>';
+        } else if (isTodayStop && !(v && v.departedAt)) {
           var isDeparture = !!(v && v.arrivedAt);
-          var isToday = ui.simEnabled || effectiveTodayStr() === s.day;
-          var confirming = ui.visitConfirmId === s.id && !isToday;
           html += '<button type="button" class="btn-visit stop-act-visit' +
-            (isDeparture ? " leave" : "") + (confirming ? " confirming" : "") +
+            (isDeparture ? " leave" : "") +
             '" data-visit-manual="' + (isDeparture ? "depart" : "arrive") +
             '" data-stop-id="' + esc(s.id) + '" aria-label="' +
-            (confirming ? "確定記錄現在時間：" + esc(s.title)
-              : (isDeparture ? "我離開了：" : "我到了：") + esc(s.title)) + '">' +
-            (confirming
-              ? "這不是今天的行程，確定記錄現在時間到「" + esc(s.title) + "」？再按一次確定"
-              : (isDeparture ? "我離開了" : "我到了")) + "</button>";
-          if (confirming)
-            html += '<button type="button" class="btn stop-act-cancel" data-visit-confirm-cancel="1" aria-label="取消記錄：' +
-              esc(s.title) + '">取消</button>';
+            (isDeparture ? "我離開了：" : "我到了：") + esc(s.title) + '">' +
+            (isDeparture ? "我離開了" : "我到了") + "</button>";
           var track = ui.simEnabled ? null : store.geoTrack;
           if (!isDeparture && track && track.stopId === s.id && track.phase === "candidate")
             hintHtml = '<p class="visit-hint">定位首次發現 ' + jstTime(new Date(track.enteredAt)) +
               "，按「我到了」以此為抵達時間；或等滿 10 分鐘自動確認。</p>";
-          else if (isDeparture)
-            hintHtml = '<p class="visit-hint">離開時按一下「我離開了」。</p>';
+          else if (isDeparture) {
+            var scNow = schedOf(s);
+            var endMs = stopInstant(s, true);
+            var rem = Math.round((endMs - nowMs()) / 60000);
+            if (scNow.duration > 0) {
+              hintHtml = rem < 0
+                ? '<p class="visit-hint" style="color:var(--warn-text);font-weight:700">⚠ 已超過預計停留時間 ' +
+                  (-rem) + " 分鐘（原建議 " + fmt(scNow.end) + " 離開），離開時按「我離開了」。</p>"
+                : '<p class="visit-hint">預計停留 ' + scNow.duration + " 分（建議 " + fmt(scNow.end) +
+                  " 前離開，還剩 " + rem + " 分鐘）。</p>";
+            } else {
+              hintHtml = '<p class="visit-hint">離開時按一下「我離開了」。</p>';
+            }
+          }
         }
         html += '<a class="btn stop-act-nav" href="' + esc(navUrl(s)) +
           '" target="_blank" rel="noopener noreferrer" aria-label="Google 導航到此站：' + esc(s.title) + '">Google 導航</a>';
-        if (skipped || canSkipStop(s)) {
-          html += '<button type="button" class="btn stop-act-skip' + (skipped ? " warn-btn" : "") +
-            '" data-skip-toggle="' + esc(s.id) + '" aria-pressed="' + skipped +
-            '" aria-label="' + (skipped ? "取消略過：" : "略過此站：") + esc(s.title) + '">' +
-            (skipped ? "取消略過" : "略過") + "</button>";
+        if (skipped) {
+          html += '<button type="button" class="btn stop-act-skip warn-btn" data-skip-toggle="' + esc(s.id) +
+            '" aria-pressed="true" aria-label="取消略過：' + esc(s.title) + '">取消略過</button>';
+        } else if (isTodayStop && canSkipStop(s)) {
+          html += '<button type="button" class="btn stop-act-skip" data-skip-toggle="' + esc(s.id) +
+            '" aria-pressed="false" aria-label="略過此站：' + esc(s.title) + '">略過</button>';
+        } else if (canMoveStopToToday(s)) {
+          html += '<button type="button" class="btn stop-act-move" data-move-today="' + esc(s.id) +
+            '" aria-label="把此站移到今天（' + esc(tp.today.slice(5).replace("-", "/")) + "）：" + esc(s.title) +
+            '">移到今天</button>';
+        }
+        if (moved && !hasVisitRecord(s)) {
+          var dayList = dayStops(effDay);
+          var pos = stopPosOf(s);
+          var prevStop = pos > 0 ? dayList[pos - 1] : null;
+          var nextStop = pos + 1 < dayList.length ? dayList[pos + 1] : null;
+          html += '<div class="stop-move-bar">' +
+            '<span class="small dim" style="font-weight:700">從 ' + esc(s.day.slice(5).replace("-", "/")) + " 移來</span>" +
+            '<button type="button" class="visit-mini" data-move-order="-1" data-stop-id="' + esc(s.id) + '"' +
+            ((!prevStop || hasVisitRecord(prevStop)) ? " disabled" : "") + ' aria-label="提前一站">↑ 上移</button>' +
+            '<button type="button" class="visit-mini" data-move-order="1" data-stop-id="' + esc(s.id) + '"' +
+            ((!nextStop || hasVisitRecord(nextStop)) ? " disabled" : "") + ' aria-label="延後一站">↓ 下移</button>' +
+            '<button type="button" class="visit-mini danger" data-move-restore="' + esc(s.id) +
+            '" aria-label="移回原定日期">移回 ' + esc(s.day.slice(5).replace("-", "/")) + "</button></div>";
         }
         if (hintHtml) html += hintHtml;
         html += "</div>";
@@ -3682,15 +3997,17 @@
         // Later stops the same day, plus the immediately following stop
         // when it is the next morning at the same place (check-in ->
         // breakfast), which is the one cross-day switch that matters.
+        var curDay = stopDayOf(currentStop);
+        var curPos = stopPosOf(currentStop);
         var later = STOPS.filter(function (s) {
           if (isSkipped(s)) return false;
           if (geoVisit(s.id) && geoVisit(s.id).departedAt) return false;
-          if (s.day === currentStop.day) return s.sort > currentStop.sort;
+          if (stopDayOf(s) === curDay) return stopPosOf(s) > curPos;
           return s.seq === currentStop.seq + 1;
         });
         for (var i = 0; i < later.length; i++) {
           var b = later[i];
-          if (b.day !== currentStop.day) {
+          if (stopDayOf(b) !== curDay) {
             var centerKm = distKm(currentStop, b);
             if (centerKm == null || centerKm * 1000 > 150) continue;
           }
@@ -3777,7 +4094,7 @@
         // Continuous watch reached a farther later stop while still inside
         // A's wide radius (e.g. Shuri Castle -> Daruma Temple): departure is
         // estimated as arrival here minus the planned travel time from A.
-        var departedAt = at - (currentStop.travelMin || 0) * 60000;
+        var departedAt = at - travelBetween(currentStop, laterStop).min * 60000;
         var curVisit = geoVisit(currentStop.id);
         if (curVisit && curVisit.arrivedAt && departedAt < curVisit.arrivedAt) departedAt = at;
         geoConfirmDeparture(currentStop, departedAt, "auto");
@@ -3834,7 +4151,7 @@
           s = stops[i]; v = geoVisit(s.id);
           if (isSkipped(s) || (v && (v.departedAt || v.arrivedAt))) continue;
           var windowStart = stopInstant(s) - 180 * 60000;
-          var windowEnd = (s.endMin != null ? stopInstant(s, true) : stopInstant(s)) + 180 * 60000;
+          var windowEnd = ((s.endMin != null || isStopMoved(s)) ? stopInstant(s, true) : stopInstant(s)) + 180 * 60000;
           if (at < windowStart || at > windowEnd) continue;
           if (!expected) expected = s;
           dist = geoDistM(fix, s);
@@ -3941,9 +4258,10 @@
                 return "prompt-pending:" + cur.id;
               }
               if (at - track.enteredAt >= GEO_DWELL_MS) {
-                if (gap > 4 * 3600000 || geoJstDay(track.enteredAt) !== cur.day) {
+                var curEffDay = stopDayOf(cur);
+                if (gap > 4 * 3600000 || geoJstDay(track.enteredAt) !== curEffDay) {
                   geoQueueConfirm({
-                    kind: "arrival-confirm", stopId: cur.id, day: cur.day,
+                    kind: "arrival-confirm", stopId: cur.id, day: curEffDay,
                     firstSeenAt: track.enteredAt, foundAt: at
                   });
                   save();
@@ -4184,6 +4502,7 @@
       function geoSaveVisitEdit(stopId, arrivedText, departedText) {
         var stop = geoStopById(stopId);
         if (!stop) return "找不到行程點";
+        var editDay = stopDayOf(stop);
         function parse(text) {
           if (!text) return null;
           var p = text.split(":");
@@ -4192,7 +4511,7 @@
           if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return NaN;
           var mins = hh * 60 + mm;
           if (!isFinite(mins)) return NaN;
-          return Date.parse(stop.day + "T00:00:00+09:00") + mins * 60000;
+          return Date.parse(editDay + "T00:00:00+09:00") + mins * 60000;
         }
         var arrivedAt = parse(arrivedText);
         var departedAt = parse(departedText);
@@ -4227,23 +4546,20 @@
       function renderNow() {
         var nn = nowNext();
         var now = nn.now;
-        var today = effectiveTodayStr();
-        var beforeTrip = today < "2027-04-12";
-        var afterTrip = today > "2027-04-17";
-        var current = (!beforeTrip && !afterTrip) ? nn.current : null;
+        var tp = tripPhase();
+        var today = tp.today;
+        var beforeTrip = tp.beforeTrip;
+        var afterTrip = tp.afterTrip;
+        var current = tp.inTrip ? nn.current : null;
         var next = beforeTrip
-          ? STOPS.filter(function (s) { return !isSkipped(s); })[0]
+          ? (dayStops("2027-04-12").filter(function (s) { return !isSkipped(s); })[0] || STOPS[0])
           : afterTrip ? null : nn.next;
-        if (!beforeTrip && !afterTrip && !next && current) {
-          var ci = STOPS.indexOf(current);
-          next = STOPS.slice(ci + 1).filter(function (s) { return !isSkipped(s); })[0] || null;
-        }
         function plannedRange(s) {
           return fmt(s.startMin) + (s.endMin != null ? " – " + fmt(s.endMin) : "");
         }
         function projectedRange(s) {
           var sc = schedOf(s);
-          return fmt(sc.start) + (s.endMin != null ? " – " + fmt(sc.end) : "");
+          return fmt(sc.start) + ((s.endMin != null || sc.isMoved) ? " – " + fmt(sc.end) : "");
         }
         var grandTotal = store.expenses.reduce(function (a, e) { return a + e.amountJpy; }, 0);
         var html = '<div class="stack">';
@@ -4253,102 +4569,134 @@
           (beforeTrip ? " · 旅行尚未開始" : "") +
           (afterTrip ? " · 旅行已結束" : "") +
           (ui.simEnabled ? " · 模擬模式（不寫入真實記錄）" : "") +
-          (!beforeTrip && !afterTrip && !current && next ? " · 移動／空檔中" : "") + "</p>";
+          (tp.inTrip && !current && next ? " · 移動／空檔中" : "") + "</p>";
         if (beforeTrip) {
-          var first = STOPS[0];
+          var first = next || STOPS[0];
           html += '<h2 style="margin-top:0.5rem">距離出發還有 ' +
             fmtCountdown(TRIP_START - now) + "</h2>";
-          html += '<p class="small dim" style="margin:0.25rem 0 0;line-height:1.7">2027/4/12 第一天第一站：' +
-            esc(first.title) + " " + fmt(schedOf(first).start) + "（日本時間）</p>";
+          html += '<p class="small dim" style="margin:0.35rem 0 0;line-height:1.7">2027/4/12 第一天第一站：<strong>' +
+            esc(first.title) + "</strong> " + fmt(schedOf(first).start) + "（日本時間）</p>";
+          html += '<div class="btnrow" style="margin-top:0.9rem">' +
+            '<a class="btn stop-act-nav" style="flex:none" href="' + esc(navUrl(first)) +
+            '" target="_blank" rel="noopener noreferrer">Google 導航到第一站</a>' +
+            '<button type="button" class="btn" data-open-sim="1">出發前模擬演練</button></div>';
+          html += helpDetails("now-manual-how", "旅行當天會怎麼運作？",
+            '<p>2027/4/12 起，這裡會自動切換為即時行車儀表板：顯示目前停留倒數／超時警示、下一站預估車程與建議出發時間，並解鎖「我到了／我離開了」與跨天「移到今天」調度功能。</p>' +
+            '<p>出發前想預演完整流程，點上方「出發前模擬演練」（只存記憶體，不影響真實資料）。</p>');
         } else if (afterTrip) {
           html += '<h2 style="margin-top:0.5rem">沖繩之旅已結束</h2>';
-          html += '<p class="small dim" style="margin:0.25rem 0 0;line-height:1.7">全程花費 ' +
+          html += '<p class="small dim" style="margin:0.35rem 0 0;line-height:1.7">全程花費 ' +
             jpy(grandTotal) + esc(expensesTwdText(store.expenses)) +
             "，我的照片 " + myPhotoCount(null) +
-            " 張。可到「結算」看每日明細、「影音」播放回顧、「管理」匯出保存。</p>";
+            " 張。可到「結算」回顧旅程足跡與花費、「影音」播放回顧、「管理」匯出保存。</p>";
+          html += '<div class="btnrow" style="margin-top:0.85rem">' +
+            '<button type="button" class="btn primary" data-goto-footprint="1">查看旅程足跡</button>' +
+            '<button type="button" class="btn" data-goto-tab="video">播放影音回顧</button></div>';
         } else {
           if (!current && next)
             html += '<p style="margin:0.5rem 0 0;font-weight:700">移動／空檔中，下一站如下。</p>';
           if (current) {
             var cv = visitOf(current);
             var csc = schedOf(current);
-            html += '<p class="small dim" style="margin:0.5rem 0 0;font-weight:700">現在</p>';
+            var cEndMs = stopInstant(current, true);
+            var cRemainMin = Math.round((cEndMs - now) / 60000);
+            html += '<p class="small dim" style="margin:0.5rem 0 0;font-weight:700">現在' +
+              (csc.isMoved ? ' <span class="badge-moved">原定 ' + esc(current.day.slice(5).replace("-", "/")) + "</span>" : "") + "</p>";
             html += '<h2 style="margin-top:0.25rem">' + esc(current.title) + "</h2>";
             if (cv && cv.arrivedAt) {
-              var arrMin = actualMinOf(current).arrival;
-              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">實際抵達 ' +
+              var arrMin = actualMinOf(current, today).arrival;
+              html += '<p class="mono" style="margin:0.3rem 0 0;font-weight:700">實際抵達 ' +
                 jstTime(new Date(cv.arrivedAt)) +
-                (arrMin != null && arrMin < current.startMin
+                (!csc.isMoved && arrMin != null && arrMin < current.startMin
                   ? "（比原定早 " + (current.startMin - arrMin) + " 分）" : "") +
-                (arrMin != null && arrMin > current.startMin
+                (!csc.isMoved && arrMin != null && arrMin > current.startMin
                   ? "（比原定晚 " + (arrMin - current.startMin) + " 分）" : "") + "</p>";
-              html += '<p class="mono small dim" style="margin:0.25rem 0 0">原定 ' +
-                plannedRange(current) +
-                (current.endMin != null && csc.end * 60000 + Date.parse(current.day + "T00:00:00+09:00") > now
-                  ? "（推算 " + fmt(csc.end) + " 結束，剩 " +
-                    Math.max(0, Math.round((stopInstant(current, true) - now) / 60000)) + " 分鐘）"
-                  : "") + "</p>";
+              if (!csc.isMoved)
+                html += '<p class="mono small dim" style="margin:0.2rem 0 0">原定 ' + plannedRange(current) + "</p>";
             } else {
-              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">' +
-                projectedRange(current) +
-                (current.endMin != null && stopInstant(current, true) > now
-                  ? "（剩 " + Math.round((stopInstant(current, true) - now) / 60000) + " 分鐘）"
-                  : "") + "</p>";
-              if (projectedRange(current) !== plannedRange(current))
-                html += '<p class="mono small dim" style="margin:0.25rem 0 0">原定 ' +
+              html += '<p class="mono" style="margin:0.3rem 0 0;font-weight:700">' + projectedRange(current) + "</p>";
+              if (!csc.isMoved && projectedRange(current) !== plannedRange(current))
+                html += '<p class="mono small dim" style="margin:0.2rem 0 0">原定 ' +
                   plannedRange(current) +
                   (csc.shiftStart !== 0
                     ? "（含延誤調整 " + (csc.shiftStart > 0 ? "+" : "") + csc.shiftStart + " 分）"
                     : "") + "</p>";
             }
+            // Prominent stay-duration pace & OVERTIME alert (never goes silent!)
+            if (csc.duration > 0) {
+              if (cRemainMin < 0) {
+                html += '<p class="alert" role="alert" style="margin:0.55rem 0 0">⚠ 已超過預計停留時間 ' +
+                  (-cRemainMin) + " 分鐘（原預計停留 " + csc.duration + " 分，建議 " + fmt(csc.end) +
+                  " 離開），繼續停留會壓縮後面行程！</p>";
+              } else if (cRemainMin === 0) {
+                html += '<p class="alert" role="status" style="margin:0.55rem 0 0">⏰ 預計停留 ' +
+                  csc.duration + " 分已到時間（建議現在 " + fmt(csc.end) + " 準備離開）。</p>";
+              } else {
+                html += '<p class="pace-line" style="margin:0.45rem 0 0">預計停留 <strong>' + csc.duration +
+                  ' 分</strong> · 建議 <strong class="mono">' + fmt(csc.end) +
+                  "</strong> 前離開（還剩 <strong>" + fmtDurationMin(cRemainMin) + "</strong>）</p>";
+              }
+            }
           } else {
             html += '<h2 style="margin-top:0.5rem">' +
-              (next ? "移動／空檔中" : "今天行程尚未開始") + "</h2>";
+              (next ? "移動／空檔中" : "今天行程已結束") + "</h2>";
           }
           if (next) {
+            var nextDay = stopDayOf(next);
             var nsc = schedOf(next);
+            var fromStop = current || nn.prevDone || null;
+            var tb = (fromStop && nextDay === today) ? travelBetween(fromStop, next) : null;
             html += '<div class="now-next-box">';
             html += '<p class="small dim" style="margin:0;font-weight:700">下一站' +
-              (next.day !== today ? "（" + esc(dayLabel(next.day)) + "）" : "") + "</p>";
+              (nextDay !== today ? "（" + esc(dayLabel(nextDay)) + "）" : "") +
+              (nsc.isMoved ? ' <span class="badge-moved">原定 ' + esc(next.day.slice(5).replace("-", "/")) + "</span>" : "") + "</p>";
             html += '<p style="margin:0.25rem 0 0;font-size:1.25rem;font-weight:800;line-height:1.35">' +
               esc(next.title) + "</p>";
-            html += '<p class="mono" style="margin:0.25rem 0 0">原定 ' + plannedRange(next) +
+            html += '<p class="mono" style="margin:0.25rem 0 0">' +
+              (nsc.isMoved ? "推算 " + projectedRange(next) + "（預計停留 " + nsc.duration + " 分）" : "原定 " + plannedRange(next)) +
               (next.fixed ? ' <span class="badge-fixed">不可提早離開</span>' : "") +
-              (!next.fixed && next.deadlineMin != null
+              (!next.fixed && !nsc.isMoved && next.deadlineMin != null
                 ? ' <span class="badge-fixed badge-deadline">' + esc(deadlineBadge(next)) + "</span>"
                 : "") + "</p>";
-            if (projectedRange(next) !== plannedRange(next))
+            if (!nsc.isMoved && projectedRange(next) !== plannedRange(next))
               html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">調整後 ' +
                 projectedRange(next) + "</p>";
-            var nv = visitOf(next);
-            if (nv && nv.arrivedAt)
-              html += '<p class="mono" style="margin:0.25rem 0 0;font-weight:700">實際抵達 ' +
-                jstTime(new Date(nv.arrivedAt)) + "</p>";
-            if (next.day === today) {
+            if (nextDay === today) {
               var nextInMin = Math.round((stopInstant(next) - now) / 60000);
               html += '<p style="margin:0.5rem 0 0;font-weight:700">' +
                 (nextInMin > 0 ? "距離下一站開始還有 " + fmtCountdown(nextInMin * 60000)
                   : nextInMin === 0 ? "下一站開始時間到了"
-                  : "下一站原定開始時間已過 " + (-nextInMin) + " 分鐘");
-              if (current && current.travelMin != null) {
-                var departBy = nsc.start - current.travelMin;
-                var departByMs = Date.parse(next.day + "T00:00:00+09:00") + departBy * 60000;
-                var samePlace = current.lat != null && next.lat != null &&
-                  Math.abs(current.lat - next.lat) < 0.0005 &&
-                  Math.abs(current.lng - next.lng) < 0.0005;
-                if (departByMs > now)
-                  html += samePlace
-                    ? (current.travelMin > 0
-                      ? "；同一地點，移動約 " + current.travelMin + " 分，建議 " + fmt(departBy) +
-                        " 前出發（還剩 " + Math.round((departByMs - now) / 60000) + " 分鐘）"
-                      : "；同一地點，不用開車")
-                    : "；車程約 " + current.travelMin + " 分，建議 " + fmt(departBy) +
-                      " 前出發（還剩 " + Math.round((departByMs - now) / 60000) + " 分鐘）";
+                  : "下一站預定開始時間已過 " + (-nextInMin) + " 分鐘") + "</p>";
+              if (tb) {
+                var samePlace = tb.km != null && tb.km < 0.05;
+                var driveLabel = samePlace
+                  ? (tb.min > 0 ? "同一地點，移動約 " + tb.min + " 分（不用開車）" : "同一地點，不用開車")
+                  : (tb.estimated ? "預估車程約 " + tb.min + " 分（距離估算）" : "車程約 " + tb.min + " 分");
+                if (current) {
+                  var departBy = nsc.start - tb.min;
+                  var departByMs = Date.parse(today + "T00:00:00+09:00") + departBy * 60000;
+                  var departDiff = Math.round((departByMs - now) / 60000);
+                  if (samePlace && tb.min === 0) {
+                    html += '<p class="small" style="margin:0.35rem 0 0;font-weight:700">🚗 ' + driveLabel + "</p>";
+                  } else if (departDiff > 0) {
+                    html += '<p class="small" style="margin:0.35rem 0 0;font-weight:700">🚗 ' + driveLabel +
+                      "，建議 <span class=\"mono\">" + fmt(departBy) + "</span> 前出發（還剩 " + fmtDurationMin(departDiff) + "）</p>";
+                  } else if (departDiff === 0) {
+                    html += '<p class="small" style="margin:0.35rem 0 0;font-weight:800;color:var(--warn-text)">🚗 ' + driveLabel +
+                      "，建議現在（" + fmt(departBy) + "）就出發！</p>";
+                  } else {
+                    html += '<p class="small" style="margin:0.35rem 0 0;font-weight:800;color:var(--warn-text)">⚠ ' + driveLabel +
+                      "，已超過建議出發時間 " + (-departDiff) + " 分鐘（原建議 " + fmt(departBy) + " 出發）！</p>";
+                  }
+                } else if (nn.prevDone) {
+                  var etaMs = now + tb.min * 60000;
+                  html += '<p class="small" style="margin:0.35rem 0 0;font-weight:700">🚗 從「' + esc(nn.prevDone.title) +
+                    "」前往：" + driveLabel + " · 現在出發約 <span class=\"mono\">" + jstTime(new Date(etaMs)) + "</span> 抵達</p>";
+                }
               }
-              html += "</p>";
             }
-            if (next.deadlineMin != null && next.day === today) {
-              var dlMs = Date.parse(next.day + "T00:00:00+09:00") + next.deadlineMin * 60000;
+            if (next.deadlineMin != null && !nsc.isMoved && nextDay === today) {
+              var dlMs = Date.parse(nextDay + "T00:00:00+09:00") + next.deadlineMin * 60000;
               html += '<p style="margin:0.5rem 0 0;font-weight:800;color:var(--warn-text)">⚠ ' +
                 (next.fixed
                   ? "集合期限 " + fmt(next.deadlineMin) + "（比原定開始早 " +
@@ -4374,18 +4722,11 @@
             html += '<p style="margin:0.75rem 0 0;font-weight:700">今天後面沒有行程了，好好休息。</p>';
           }
         }
-        if (beforeTrip) {
-          html += '<div style="margin-top:1rem"><button type="button" class="btn-visit" disabled ' +
-            'aria-label="我到了（旅行當天啟用）">我到了</button>' +
-            helpDetails("now-manual-how", "使用說明",
-              '<p>旅行當天（或在「管理」分頁開啟模擬模式）這裡會出現大按鈕：到站按「我到了」、離站按「我離開了」，系統記錄當下時間並詢問是否順延後續行程；每張行程卡上也有同樣的按鈕。</p>') +
-            "</div>";
-        }
         var manualTarget = null;
-        if (!beforeTrip && !afterTrip) {
+        if (tp.inTrip) {
           var curV = current ? visitOf(current) : null;
           if (current && !(curV && curV.departedAt)) manualTarget = current;
-          else if (next && next.day === today) manualTarget = next;
+          else if (next && stopDayOf(next) === today) manualTarget = next;
         }
         if (manualTarget) {
           html += '<div style="margin-top:1rem">' + renderVisitActions(manualTarget, true);
@@ -4398,15 +4739,14 @@
               jstTime(new Date(now)) + "）為抵達</p>";
           html += "</div>";
         }
-        if (next) {
+        if (tp.inTrip && next) {
           html += '<div class="btnrow" style="margin-top:1rem">' +
-            '<a class="btn primary" href="' + esc(navUrl(next)) +
-            '" target="_blank" rel="noopener noreferrer">導航到下一站</a></div>';
+            '<a class="btn stop-act-nav" style="flex:none" href="' + esc(navUrl(next)) +
+            '" target="_blank" rel="noopener noreferrer">Google 導航到下一站</a></div>';
         }
         html += "</section>";
-        if (!beforeTrip && !afterTrip) {
-          var focusDay = (current || next || {}).day || today;
-          var warnings = warningsFor(dayStops(focusDay));
+        if (tp.inTrip) {
+          var warnings = warningsFor(dayStops(today));
           Object.keys(warnings).forEach(function (id) {
             html += '<p class="alert" role="alert">⚠ ' + esc(warnings[id]) + "</p>";
           });
@@ -5315,25 +5655,32 @@
           "期限類型", "可壓縮緩衝(分)", "略過", "FunPASS", "不可提早離開", "車程(分)",
           "緯度", "經度", "定位判定半徑(公尺)", "實際抵達", "實際離開",
           "首次發現(間歇判定)", "最後在範圍內(間歇判定)", "備註"]];
-        STOPS.forEach(function (s) {
-          var actual = actualMinOf(s);
-          var v = geoVisit(s.id) || {};
-          rows.push([s.day, s.sort + 1, s.id, fmt(s.startMin),
-            s.endMin != null ? fmt(s.endMin) : "", s.title, s.mapcode || "",
-            s.mapcodeNote || "", s.tel || "", s.telNote || "",
-            s.parkNavQuery || "", s.parkMapcode || "",
-            s.deadlineMin != null ? fmt(s.deadlineMin) : "",
-            s.deadlineMin != null
-              ? (s.fixed ? "集合" : s.deadlineKind === "depart" ? "期限前離開" : "期限前抵達")
-              : "",
-            s.bufferAfterMin || 0, isSkipped(s) ? "是" : "", s.funpass || "",
-            s.fixed ? "是" : "", s.travelMin == null ? "" : s.travelMin,
-            s.lat == null ? "" : s.lat, s.lng == null ? "" : s.lng,
-            geoRadiusFor(s),
-            actual.arrival != null ? fmt(actual.arrival) : "",
-            actual.departure != null ? fmt(actual.departure) : "",
-            epochJstText(v.firstSeenAt), epochJstText(v.lastInsideAt),
-            s.notes || ""]);
+        DAYS.forEach(function (d) {
+          var dList = dayStops(d.day);
+          dList.forEach(function (s, idx) {
+            var sc = schedOf(s);
+            var actual = actualMinOf(s, d.day);
+            var v = geoVisit(s.id) || {};
+            var nextS = idx + 1 < dList.length ? dList[idx + 1] : null;
+            var segMin = nextS ? travelBetween(s, nextS).min : (s.travelMin == null ? "" : s.travelMin);
+            rows.push([d.day, idx + 1, s.id, fmt(sc.start),
+              (s.endMin != null || sc.isMoved) ? fmt(sc.end) : "",
+              s.title + (sc.isMoved ? "（原定 " + s.day.slice(5).replace("-", "/") + "）" : ""),
+              s.mapcode || "", s.mapcodeNote || "", s.tel || "", s.telNote || "",
+              s.parkNavQuery || "", s.parkMapcode || "",
+              s.deadlineMin != null ? fmt(s.deadlineMin) : "",
+              s.deadlineMin != null
+                ? (s.fixed ? "集合" : s.deadlineKind === "depart" ? "期限前離開" : "期限前抵達")
+                : "",
+              s.bufferAfterMin || 0, isSkipped(s) ? "是" : "", s.funpass || "",
+              s.fixed ? "是" : "", segMin,
+              s.lat == null ? "" : s.lat, s.lng == null ? "" : s.lng,
+              geoRadiusFor(s),
+              actual.arrival != null ? fmt(actual.arrival) : "",
+              actual.departure != null ? fmt(actual.departure) : "",
+              epochJstText(v.firstSeenAt), epochJstText(v.lastInsideAt),
+              s.notes || ""]);
+          });
         });
         return toCsvText(rows);
       }
@@ -5998,7 +6345,7 @@
         var fresh = {
           schemaVersion: 2, delays: {}, expenses: [], rate: null, manualRate: null,
           wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
-          geoPrompts: [], geoRadius: {}, skipped: {}, myPhotos: []
+          geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, myPhotos: []
         };
         store = Object.assign(fresh, next);
         if (!Array.isArray(store.expenses)) store.expenses = [];
@@ -6006,6 +6353,7 @@
         if (!store.geoVisits || typeof store.geoVisits !== "object") store.geoVisits = {};
         if (!store.geoRadius || typeof store.geoRadius !== "object") store.geoRadius = {};
         if (!store.skipped || typeof store.skipped !== "object") store.skipped = {};
+        if (!store.dayOrder || typeof store.dayOrder !== "object" || Array.isArray(store.dayOrder)) store.dayOrder = {};
         if (!store.delays || typeof store.delays !== "object") store.delays = {};
         if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
         if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
@@ -6020,7 +6368,7 @@
         ui.expNote = "";
         saveDrafts();
         ui.openListId = null;
-        ui.openDelaySort = null;
+        ui.openDelayId = null;
         ui.editingExpenseId = null;
         ui.pendingImport = null;
         var ids = Object.keys(parsed.photos);
@@ -6111,6 +6459,7 @@
             return store.delays[d] && store.delays[d].offsetMin;
           }).length,
           skipped: Object.keys(store.skipped || {}).length,
+          reordered: isDayOrderCustomFor(store.dayOrder) ? 1 : 0,
           expenses: (store.expenses || []).length,
           wishlist: wish,
           photos: photos
@@ -6118,10 +6467,10 @@
       }
       function hasTripRecords() {
         var c = resetCounts();
-        return !!(c.visits || c.delayDays || c.skipped || store.geoTrack ||
+        return !!(c.visits || c.delayDays || c.skipped || c.reordered || store.geoTrack ||
           (store.geoPrompts || []).length || ui.simEnabled ||
           Object.keys(ui.simVisits).length || Object.keys(ui.simDelays).length ||
-          Object.keys(ui.simSkipped).length);
+          Object.keys(ui.simSkipped).length || Object.keys(ui.simOrder).length);
       }
       function clearSimAndGeoUi() {
         ui.simEnabled = false;
@@ -6130,6 +6479,8 @@
         ui.pendingEarlyVisit = null;
         ui.simDelays = {};
         ui.simSkipped = {};
+        ui.simOrder = {};
+        ui.planNotice = null;
         ui.geoNotice = null;
         ui.geoError = null;
         ui.geoLastFix = null;
@@ -6137,7 +6488,7 @@
         ui.geoExpectedDist = null;
         ui.geoIgnoredAcc = null;
         ui.geoPromptKey = null;
-        ui.openDelaySort = null;
+        ui.openDelayId = null;
         ui.openVisitEditId = null;
         ui.visitError = null;
       }
@@ -6148,8 +6499,6 @@
       }
       function resetTripRecords() {
         var c = resetCounts();
-        var hadSim = ui.simEnabled || Object.keys(ui.simVisits).length > 0 ||
-          Object.keys(ui.simDelays).length > 0 || Object.keys(ui.simSkipped).length > 0;
         ui.resetConfirmTrip = false;
         if (!hasTripRecords()) {
           resetUndoSnapshot = null;
@@ -6160,25 +6509,27 @@
         }
         resetUndoSnapshot = JSON.parse(JSON.stringify({
           geoVisits: store.geoVisits, delays: store.delays, skipped: store.skipped,
-          geoTrack: store.geoTrack, geoPrompts: store.geoPrompts,
+          dayOrder: store.dayOrder, geoTrack: store.geoTrack, geoPrompts: store.geoPrompts,
           sim: {
             enabled: ui.simEnabled,
             atMs: ui.simEnabled ? nowMs() : ui.simAtMs,
             input: ui.simInput,
-            visits: ui.simVisits, delays: ui.simDelays, skipped: ui.simSkipped
+            visits: ui.simVisits, delays: ui.simDelays, skipped: ui.simSkipped, order: ui.simOrder
           }
         }));
         store.geoVisits = {};
         store.delays = {};
         store.skipped = {};
+        store.dayOrder = {};
         store.geoTrack = null;
         store.geoPrompts = [];
         clearSimAndGeoUi();
         ui.simNotice = null;
         ui.resetConfirmFull = false;
         save();
-        ui.resetNotice = "已恢復行程時間原狀：清除 " + c.visits + " 站實際抵達／離開、" +
-          c.delayDays + " 天延誤、" + c.skipped + " 站略過標記，並結束模擬。清單、記帳與照片都保留。";
+        ui.resetNotice = "已恢復行程原狀：清除 " + c.visits + " 站實際抵達／離開、" +
+          c.delayDays + " 天延誤、" + c.skipped + " 站略過標記" +
+          (c.reordered ? "與跨天調度順序" : "") + "，並結束模擬。清單、記帳與照片都保留。";
         renderKeepScroll();
       }
       function undoResetTripRecords() {
@@ -6186,6 +6537,7 @@
         store.geoVisits = resetUndoSnapshot.geoVisits || {};
         store.delays = resetUndoSnapshot.delays || {};
         store.skipped = resetUndoSnapshot.skipped || {};
+        store.dayOrder = resetUndoSnapshot.dayOrder || {};
         store.geoTrack = resetUndoSnapshot.geoTrack || null;
         store.geoPrompts = resetUndoSnapshot.geoPrompts || [];
         var sim = resetUndoSnapshot.sim || {};
@@ -6195,6 +6547,7 @@
         ui.simVisits = sim.visits || {};
         ui.simDelays = sim.delays || {};
         ui.simSkipped = sim.skipped || {};
+        ui.simOrder = sim.order || {};
         ui.simStartedAtReal = ui.simEnabled ? Date.now() : null;
         if (ui.simEnabled) ui.helpOpen["sim-section"] = true;
         resetUndoSnapshot = null;
@@ -6221,7 +6574,7 @@
           rate: store.rate || null, manualRate: store.manualRate || null,
           wishlist: {}, geoEnabled: !!store.geoEnabled, geoVisits: {},
           geoTrack: null, geoPrompts: [],
-          geoRadius: store.geoRadius || {}, skipped: {},
+          geoRadius: store.geoRadius || {}, skipped: {}, dayOrder: {},
           myPhotos: store.myPhotos || []
         };
         clearSimAndGeoUi();
@@ -6329,10 +6682,11 @@
           var csc = schedOf(currentStop);
           html += '<p class="now-label">' + (ui.simEnabled ? "模擬現在" : "現在") + "</p>" + heroTitle(currentStop.title);
           html += '<p class="hero-time mono">' + fmt(csc.start);
-          if (currentStop.endMin != null) {
+          if (currentStop.endMin != null || csc.isMoved) {
             html += " – " + fmt(csc.end);
             var remainMin = Math.round((stopInstant(currentStop, true) - nn.now) / 60000);
             if (remainMin > 0) html += "（剩 " + remainMin + " 分）";
+            else if (remainMin < 0) html += "（已超時 " + (-remainMin) + " 分）";
           }
           html += "</p>";
         } else if (inGap) {
@@ -6468,7 +6822,7 @@
         var thisShift = schedOf(s).shiftEnd;
         html += '<p class="small" style="margin:0">目前離開時間：<strong class="mono">' +
           (thisShift > 0 ? "延誤 +" + thisShift + " 分" : thisShift < 0 ? "提早 " + (-thisShift) + " 分" : "準時") + "</strong>";
-        if (delay.offsetMin !== 0 && delay.fromSort !== s.sort)
+        if (delay.offsetMin !== 0 && delay.anchorId !== s.id)
           html += '<span class="dim">（原從「' + esc(delayFromStop ? delayFromStop.title : "") + "」起；套用後改從此站算）</span>";
         html += "</p>";
         if (delay.offsetMin !== 0 && delay.anchorId === s.id && !delayHasImpact(s, delay.offsetMin))
@@ -6539,6 +6893,24 @@
               (s.deadlineKind === "depart" ? "離開" : "抵達") +
               "。可提早離開、不跳確認；推算會遲到時紅字警示，延誤會順延後續行程。"
             : "調整的是離開這一站的時間；後續連鎖推算，空檔與不可提早離開站會吸收延誤。";
+        var tpD = tripPhase();
+        if (tpD.inTrip && !s.fixed && !hasVisitRecord(s)) {
+          var dDay = stopDayOf(s);
+          var dList = dayStops(dDay);
+          var dPos = stopPosOf(s);
+          var dPrev = dPos > 0 ? dList[dPos - 1] : null;
+          var dNext = dPos + 1 < dList.length ? dList[dPos + 1] : null;
+          var orderBody = '<p class="sub" style="margin-top:0">臨時想先逛後面的點，或把移來的站調整順序，都在這裡調（不影響原本的行程檔，一鍵恢復原狀可復原）。</p>' +
+            '<div class="btnrow">' +
+            '<button type="button" class="btn" data-move-order="-1" data-stop-id="' + esc(s.id) + '"' +
+            ((!dPrev || hasVisitRecord(dPrev)) ? " disabled" : "") + ">↑ 提前一站</button>" +
+            '<button type="button" class="btn" data-move-order="1" data-stop-id="' + esc(s.id) + '"' +
+            ((!dNext || hasVisitRecord(dNext)) ? " disabled" : "") + ">↓ 延後一站</button>" +
+            (isStopMoved(s)
+              ? '<button type="button" class="btn danger" data-move-restore="' + esc(s.id) + '">移回原定 ' + esc(s.day.slice(5).replace("-", "/")) + "</button>"
+              : "") + "</div>";
+          html += helpDetails("delay-order", "調整本站順序（同天上移／下移）", orderBody);
+        }
         html += helpDetails("delay-ripple", "延誤推算說明",
           "<p>" + esc(stopRuleText) + "</p>" +
           '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
@@ -6733,6 +7105,10 @@
       function renderPlan(stops, delay) {
         var warnings = warningsFor(stops);
         var html = renderSunTide(ui.day);
+        if (ui.planNotice) {
+          html += '<div class="geo-notice" role="status">' + esc(ui.planNotice) +
+            ' <button type="button" class="visit-mini" data-plan-notice-close="1">知道了</button></div>';
+        }
         var delayFromStop = delay.anchorId ? stopById(delay.anchorId)
           : stops.filter(function (s) { return s.sort === delay.fromSort; })[0];
         if (delay.offsetMin !== 0) {
@@ -6750,22 +7126,25 @@
           var spent = stopTotal(s.id);
           html += '<li class="card' + (skipped ? " stop-skipped" : "") + '"><div class="stop-head"><div>';
           html += '<p class="stop-time mono">' + fmt(sc.start);
-          if (s.endMin != null) html += '<span class="end"> – ' + fmt(sc.end) + "</span>";
+          if (s.endMin != null || sc.isMoved) html += '<span class="end"> – ' + fmt(sc.end) + "</span>";
           html += "</p>";
-          if (sc.shiftStart !== 0 || sc.shiftEnd !== 0) {
+          if (sc.isMoved) {
+            html += '<p class="small" style="margin:0.15rem 0 0;font-weight:700;color:var(--accent)">原定 ' +
+              esc(s.day.slice(5).replace("-", "/")) + " · 預計停留 " + sc.duration + " 分</p>";
+          } else if (sc.shiftStart !== 0 || sc.shiftEnd !== 0) {
             html += '<p class="orig-time mono">原定 ' + fmt(s.startMin) +
               (s.endMin != null ? " – " + fmt(s.endMin) : "") + "</p>";
           }
-          if (s.deadlineMin != null)
+          if (s.deadlineMin != null && !sc.isMoved)
             html += '<p class="small" style="margin:0.15rem 0 0;font-weight:700;color:var(--warn-text)">' +
               esc(deadlineBadge(s)) + (s.fixed ? "（固定場次）" : "") + "</p>";
           html += '</div><div class="stop-side">';
           var delayHere = delay.offsetMin !== 0 && delay.anchorId === s.id;
           html += '<button type="button" class="btn-delay' + (delayHere ? " active" : "") +
-            '" data-delay-toggle="' + s.sort + '" aria-expanded="' + (ui.openDelaySort === s.sort) +
+            '" data-delay-toggle="' + esc(s.id) + '" aria-expanded="' + (ui.openDelayId === s.id) +
             '" aria-label="延誤調整：' + esc(s.title) + '">' +
             (delayHere ? (delay.offsetMin > 0 ? "延誤 +" + delay.offsetMin + " 分" : "提早 " + (-delay.offsetMin) + " 分") : "延誤調整") +
-            " " + (ui.openDelaySort === s.sort ? "▴" : "▾") + "</button>";
+            " " + (ui.openDelayId === s.id ? "▴" : "▾") + "</button>";
           var prog = wishProgress(s.id);
           html += '<button type="button" class="btn-list' + (ui.openListId === s.id ? " active" : "") +
             '" data-list-toggle="' + esc(s.id) + '" aria-expanded="' + (ui.openListId === s.id) +
@@ -6775,7 +7154,8 @@
             " " + (ui.openListId === s.id ? "▴" : "▾") + "</button>";
           if (s.fixed) html += '<span class="badge-fixed">不可提早離開</span>';
           if (skipped) html += '<span class="badge-skip">已略過</span>';
-          if (s.deadlineMin != null && !s.fixed)
+          if (sc.isMoved) html += '<span class="badge-moved">移入本日</span>';
+          if (s.deadlineMin != null && !s.fixed && !sc.isMoved)
             html += '<span class="badge-fixed badge-deadline">' + esc(deadlineBadge(s)) + "</span>";
           if (s.funpass)
             html += '<button type="button" class="badge-funpass" data-goto-info="1" aria-label="查看 FunPASS 適用範圍">' +
@@ -6785,13 +7165,13 @@
             (myPhotosOf(s.id).length
               ? ' <span class="badge-fixed">我的照片 ' + myPhotosOf(s.id).length + " 張</span>"
               : "") + "</h3>";
-          if (s.bufferAfterMin)
+          if (s.bufferAfterMin && !sc.isMoved)
             html += '<p class="small dim" style="margin:0.25rem 0 0">之後約 ' +
               s.bufferAfterMin + " 分可壓縮緩衝</p>";
           if (warnings[s.id]) html += '<p class="alert" role="alert">⚠ ' + esc(warnings[s.id]) + "</p>";
           html += renderVisitLine(s);
           html += renderStopActions(s);
-          if (ui.openDelaySort === s.sort) html += renderDelayPanel(s, delay, delayFromStop);
+          if (ui.openDelayId === s.id) html += renderDelayPanel(s, delay, delayFromStop);
           if (ui.openListId === s.id) html += renderWishPanel(s);
           html += stopPhotos(s);
           if (s.notes) html += '<p class="notes">' + esc(s.notes) + "</p>";
@@ -7543,7 +7923,7 @@
           var scheduleLines = [
             "清除全部站點的實際抵達／離開記錄（目前 " + rc.visits + " 站有記錄）",
             "清除全部延誤順延（目前 " + rc.delayDays + " 天有延誤），行程時間回到原定",
-            "取消全部「略過此站」（目前 " + rc.skipped + " 站）",
+            "取消全部「略過此站」（目前 " + rc.skipped + " 站）與跨天調度／排序異動（" + (rc.reordered ? "目前有異動" : "目前無異動") + "）",
             "清除自動定位的首次發現／最後在範圍內與待確認提示，並結束模擬模式"
           ];
           html += '<div class="geo-notice" role="alertdialog" aria-label="' +
@@ -7602,7 +7982,108 @@
       // ---- 結算 tab (MVP architecture): whole-trip + per-day/category ----
       // Moved out of 記帳; tapping a day jumps to that day in 記帳.
       // 結算 — same fields as the MVP SettlementTab.
+      function renderFootprint(grandTotal) {
+        var records = [];
+        var totalStayMin = 0;
+        STOPS.forEach(function (s) {
+          var v = visitOf(s);
+          if (!v || (!v.arrivedAt && !v.departedAt)) return;
+          var ts = v.arrivedAt || v.departedAt;
+          var actualDay = geoJstDay(ts);
+          var stayMin = (v.arrivedAt && v.departedAt && v.departedAt >= v.arrivedAt)
+            ? Math.round((v.departedAt - v.arrivedAt) / 60000) : null;
+          if (stayMin != null) totalStayMin += stayMin;
+          records.push({ stop: s, visit: v, ts: ts, actualDay: actualDay, stayMin: stayMin });
+        });
+        records.sort(function (a, b) { return a.ts - b.ts; });
+        var html = "";
+        html += '<section class="card" aria-label="旅程足跡總覽"><h2>' +
+          (ui.simEnabled ? "模擬旅程足跡" : "旅程足跡回憶") + "</h2>";
+        html += '<p class="small dim" style="margin:0.35rem 0 0;line-height:1.7">已打卡 <strong>' +
+          records.length + " / " + STOPS.length + "</strong> 站" +
+          (totalStayMin > 0 ? " · 累計停留 <strong>" + fmtDurationMin(totalStayMin) + "</strong>" : "") +
+          " · 實拍照片 <strong>" + myPhotoCount(null) + "</strong> 張 · 全程花費 <strong class=\"mono\">" +
+          jpy(grandTotal) + "</strong>" + esc(expensesTwdText(store.expenses)) + "</p>";
+        if (!records.length) {
+          html += '<p class="small dim" style="margin:0.65rem 0 0;line-height:1.7">還沒有打卡足跡。旅行中按下「我到了／我離開了」（或開啟自動定位）後，這裡會依<strong>實際走訪的日期與時間順序</strong>自動整理成專屬回憶時間軸（跨天臨機應變的站點也會照實際走訪日歸檔）。</p>';
+          if (tripPhase().beforeTrip && !ui.simEnabled) {
+            html += '<div class="btnrow"><button type="button" class="btn primary" data-open-sim="1">出發前模擬演練</button></div>';
+          }
+          html += "</section>";
+          return html;
+        }
+        html += "</section>";
+        var byDay = {}, dayKeys = [];
+        records.forEach(function (r) {
+          if (!byDay[r.actualDay]) { byDay[r.actualDay] = []; dayKeys.push(r.actualDay); }
+          byDay[r.actualDay].push(r);
+        });
+        dayKeys.sort();
+        dayKeys.forEach(function (dKey) {
+          var list = byDay[dKey];
+          var dInfo = DAYS.filter(function (x) { return x.day === dKey; })[0];
+          var title = dInfo ? (dInfo.short + "（" + dInfo.label + "）") : dKey.slice(5).replace("-", "/");
+          html += '<section class="card" aria-label="' + esc(title) + '足跡"><h2>' + esc(title) + "</h2>";
+          html += '<ol class="footprint-list">';
+          list.forEach(function (r) {
+            var s = r.stop, v = r.visit;
+            var timeStr = (v.arrivedAt ? jstTime(new Date(v.arrivedAt)) : "未記抵達") +
+              " – " + (v.departedAt ? jstTime(new Date(v.departedAt)) : "停留中");
+            var spent = stopTotal(s.id);
+            var prog = wishProgress(s.id);
+            var mPhotos = myPhotosOf(s.id);
+            var thumbs = [];
+            mPhotos.forEach(function (p) {
+              var ph = wishPhotoCache[p.photoId];
+              if (ph) thumbs.push({ src: ph.thumb || ph.full, full: ph.full, title: p.caption || s.title });
+            });
+            wishItems(s.id).forEach(function (w) {
+              wishPhotoIdsOf(w).forEach(function (pid) {
+                var ph = wishPhotoCache[pid];
+                if (ph) thumbs.push({ src: ph.thumb || ph.full, full: ph.full, title: w.text || s.title });
+              });
+            });
+            html += '<li class="footprint-item">';
+            html += '<div class="footprint-top"><span class="mono footprint-time">' + esc(timeStr) + "</span>" +
+              (r.stayMin != null ? '<span class="footprint-stay">停留 ' + fmtDurationMin(r.stayMin) + "</span>" : "") +
+              (r.actualDay !== s.day ? '<span class="badge-moved">原定 ' + esc(s.day.slice(5).replace("-", "/")) + "</span>" : "") +
+              "</div>";
+            html += '<p class="footprint-title">' + esc(s.title) + "</p>";
+            var metaParts = [];
+            if (spent > 0) metaParts.push("花費 " + jpy(spent));
+            if (prog.total > 0) metaParts.push("清單 " + prog.done + "/" + prog.total);
+            if (thumbs.length > 0) metaParts.push("照片 " + thumbs.length + " 張");
+            if (metaParts.length)
+              html += '<p class="small dim" style="margin:0.2rem 0 0">' + esc(metaParts.join(" · ")) + "</p>";
+            if (thumbs.length) {
+              html += '<div class="footprint-thumbs">';
+              thumbs.slice(0, 6).forEach(function (th) {
+                html += '<button type="button" class="footprint-thumb-btn" data-zoom="' + esc(th.full) +
+                  '" data-zoom-title="' + esc(th.title) + '" aria-label="放大照片：' + esc(th.title) + '">' +
+                  '<img src="' + esc(th.src) + '" alt="' + esc(th.title) + '" loading="lazy"></button>';
+              });
+              html += "</div>";
+            }
+            html += "</li>";
+          });
+          html += "</ol></section>";
+        });
+        return html;
+      }
+
       function renderSettle(grandTotal) {
+        var visitedCount = STOPS.filter(function (s) { return hasVisitRecord(s); }).length;
+        var html = '<div class="stack">';
+        html += '<div class="settle-switch" role="tablist" aria-label="結算與足跡切換">' +
+          '<button type="button" class="btn' + (ui.settleView !== "footprint" ? " primary" : "") +
+          '" data-settle-view="money" role="tab" aria-selected="' + (ui.settleView !== "footprint") + '">花費結算</button>' +
+          '<button type="button" class="btn' + (ui.settleView === "footprint" ? " primary" : "") +
+          '" data-settle-view="footprint" role="tab" aria-selected="' + (ui.settleView === "footprint") +
+          '">旅程足跡' + (visitedCount ? "（" + visitedCount + " 站）" : "") + "</button></div>";
+        if (ui.settleView === "footprint") {
+          html += renderFootprint(grandTotal) + "</div>";
+          return html;
+        }
         function catRows(list) {
           return CATEGORIES.map(function (c) {
             var items = list.filter(function (e) { return e.category === c; });
@@ -7619,7 +8100,6 @@
           });
           return html + "</ul>";
         }
-        var html = '<div class="stack">';
         html += '<section class="card" aria-label="全程結算"><h2>全程結算</h2>';
         html += '<p class="amount mono" style="font-family:var(--font-round);font-size:1.9rem;font-weight:900;margin:0.35rem 0 0">' +
           jpy(grandTotal) + "</p>";
@@ -7649,11 +8129,24 @@
             html += '<p class="small dim" style="margin:0.5rem 0 0">這天還沒有記帳。</p>';
           } else {
             html += rowsHtml(catRows(list));
+            var dayStopIds = {};
             var stopRows = dayStops(d.day).map(function (st) {
+              dayStopIds[st.id] = true;
               var items = list.filter(function (e) { return e.stopId === st.id; });
               return { name: st.title, items: items,
                 sum: items.reduce(function (a, e) { return a + e.amountJpy; }, 0) };
             }).filter(function (x) { return x.sum > 0; });
+            var extraStopIds = {};
+            list.forEach(function (e) {
+              if (e.stopId && !dayStopIds[e.stopId]) extraStopIds[e.stopId] = true;
+            });
+            Object.keys(extraStopIds).forEach(function (sid) {
+              var st = stopById(sid);
+              var items = list.filter(function (e) { return e.stopId === sid; });
+              var sumExtra = items.reduce(function (a, e) { return a + e.amountJpy; }, 0);
+              if (sumExtra > 0)
+                stopRows.push({ name: st ? st.title : "其他行程點", items: items, sum: sumExtra });
+            });
             var unassigned = list.filter(function (e) { return !e.stopId; });
             if (unassigned.length)
               stopRows.push({ name: "未指定行程點", items: unassigned,
@@ -7748,8 +8241,10 @@
         html += '<label class="field">在哪個行程點花的（可不選）<select class="input" id="exp-stop">';
         html += '<option value="">不指定行程點</option>';
         stops.forEach(function (s) {
+          var scM = schedOf(s);
           html += '<option value="' + s.id + '"' + (String(s.id) === ui.expStopId ? " selected" : "") + ">" +
-            fmt(s.startMin) + " " + esc(s.title) + "</option>";
+            fmt(scM.start) + " " + esc(s.title) +
+            (scM.isMoved ? "（原定 " + s.day.slice(5).replace("-", "/") + "）" : "") + "</option>";
         });
         html += "</select></label>";
         html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐（勿寫訂位代號等敏感資料）" value="' + esc(ui.expNote) + '"></label>';
@@ -7912,7 +8407,7 @@
             ui.expStopId = "";
             ui.mapFailed = false;
             ui.mapSelectedId = null;
-            ui.openDelaySort = null;
+            ui.openDelayId = null;
             ui.openListId = null;
             ui.editingWish = null;
             render();
@@ -8061,59 +8556,103 @@
           });
         });
 
-        // ---- per-stop delay adjustment (quick buttons + scroll wheels) ----
+        // ---- per-stop delay adjustment & dynamic schedule reordering ----
         function openDelay(stop) {
-          ui.openDelaySort = stop.sort;
-          // Wheel starts at THIS stop's current departure shift, not the
-          // day record's offset (which may be anchored at an earlier stop
-          // and partly absorbed by slack / a fixed stop).
+          ui.openDelayId = stop.id;
           ui.wheelMin = Math.max(-60, Math.min(180, Math.round(schedOf(stop).shiftEnd / 5) * 5));
           var total = ((schedOf(stop).end % 1440) + 1440) % 1440;
           ui.clockHour = Math.floor(total / 60);
           ui.clockMin = Math.round((total % 60) / 5) * 5;
           if (ui.clockMin === 60) { ui.clockMin = 0; ui.clockHour = (ui.clockHour + 1) % 24; }
         }
-        function applyDelayFrom(sort, offsetMin) {
+        function applyDelayFrom(stopId, offsetMin) {
           offsetMin = Math.max(-180, Math.min(600, offsetMin));
-          var stop = stops.filter(function (s) { return s.sort === sort; })[0];
-          var record = { fromSort: sort, anchorId: stop ? stop.id : null, offsetMin: offsetMin };
+          var stop = stopById(stopId);
+          var record = { fromSort: stop ? stop.sort : 0, anchorId: stop ? stop.id : null, offsetMin: offsetMin };
           if (ui.simEnabled) {
             ui.simDelays[ui.day] = record;
           } else {
             store.delays[ui.day] = record;
             save();
           }
-          if (stop && ui.openDelaySort === sort) openDelay(stop);
+          if (stop && ui.openDelayId === stop.id) openDelay(stop);
           render();
         }
+        app.querySelectorAll("[data-plan-notice-close]").forEach(function (btn) {
+          btn.addEventListener("click", function () { ui.planNotice = null; renderKeepScroll(); });
+        });
+        app.querySelectorAll("[data-move-today]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (moveStopToToday(btn.getAttribute("data-move-today"))) {
+              render();
+              window.scrollTo(0, 0);
+            }
+          });
+        });
+        app.querySelectorAll("[data-move-restore]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (restoreStopToOriginalDay(btn.getAttribute("data-move-restore"))) renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-move-order]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var sid = btn.getAttribute("data-stop-id");
+            var delta = Number(btn.getAttribute("data-move-order")) || 0;
+            if (reorderStopInDay(sid, delta)) renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-open-sim]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.tab = "backup";
+            ui.helpOpen["sim-section"] = true;
+            enterTabHooks();
+            render();
+            var simEl = app.querySelector('details[data-help-key="sim-section"]');
+            if (simEl) simEl.scrollIntoView({ block: "center" });
+          });
+        });
+        app.querySelectorAll("[data-settle-view]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.settleView = btn.getAttribute("data-settle-view") === "footprint" ? "footprint" : "money";
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-goto-footprint]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.tab = "settle";
+            ui.settleView = "footprint";
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
         app.querySelectorAll("[data-skip-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var stop = stopById(btn.getAttribute("data-skip-toggle"));
             if (!stop || stop.anchored) return;
             var map = ui.simEnabled ? ui.simSkipped : store.skipped;
-            if (map[stop.id]) delete map[stop.id];
-            else {
-              if (hasVisitRecord(stop)) return;
+            if (map[stop.id]) {
+              delete map[stop.id];
+            } else {
+              var tp = tripPhase();
+              if (!tp.inTrip || stopDayOf(stop) !== tp.today || hasVisitRecord(stop)) return;
               map[stop.id] = true;
-              // Skipping the delay anchor cancels that delay record.
-              var d = delayOf(stop.day);
+              var sDay = stopDayOf(stop);
+              var d = delayOf(sDay);
               if (d.anchorId === stop.id) {
-                if (ui.simEnabled) delete ui.simDelays[stop.day];
-                else { delete store.delays[stop.day]; }
+                if (ui.simEnabled) delete ui.simDelays[sDay];
+                else { delete store.delays[sDay]; }
               }
             }
             if (!ui.simEnabled) save();
-            var y = window.scrollY;
-            render();
-            window.scrollTo(0, y);
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-delay-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            var sort = Number(btn.getAttribute("data-delay-toggle"));
-            if (ui.openDelaySort === sort) ui.openDelaySort = null;
+            var sid = btn.getAttribute("data-delay-toggle");
+            if (ui.openDelayId === sid) ui.openDelayId = null;
             else {
-              var stop = stops.filter(function (s) { return s.sort === sort; })[0];
+              var stop = stopById(sid);
               if (stop) openDelay(stop);
             }
             render();
@@ -8121,20 +8660,21 @@
         });
         app.querySelectorAll("[data-delay-quick]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.openDelaySort == null) return;
-            var qStop = stops.filter(function (x) { return x.sort === ui.openDelaySort; })[0];
+            if (!ui.openDelayId) return;
+            var qStop = stopById(ui.openDelayId);
             var base = qStop ? schedOf(qStop).shiftEnd : delayOf(ui.day).offsetMin;
-            applyDelayFrom(ui.openDelaySort, base + Number(btn.getAttribute("data-delay-quick")));
+            applyDelayFrom(ui.openDelayId, base + Number(btn.getAttribute("data-delay-quick")));
           });
         });
         app.querySelectorAll("[data-delay-reset]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.openDelaySort != null) applyDelayFrom(ui.openDelaySort, 0);
+            if (ui.openDelayId) applyDelayFrom(ui.openDelayId, 0);
           });
         });
         app.querySelectorAll("[data-delay-reset-all]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            applyDelayFrom(delayOf(ui.day).fromSort, 0);
+            var d = delayOf(ui.day);
+            applyDelayFrom(d.anchorId || (stops[0] && stops[0].id), 0);
           });
         });
         // ---- automatic geolocation controls ----
@@ -8176,13 +8716,8 @@
           btn.addEventListener("click", function () {
             var stop = geoStopById(btn.getAttribute("data-stop-id"));
             if (!stop) return;
-            // Not today's stop: first tap asks for confirmation (MVP model).
-            if (!ui.simEnabled && effectiveTodayStr() !== stop.day &&
-                ui.visitConfirmId !== stop.id) {
-              ui.visitConfirmId = stop.id;
-              geoRenderKeepScroll();
-              return;
-            }
+            var tp = tripPhase();
+            if (!tp.inTrip || stopDayOf(stop) !== tp.today) return;
             ui.visitConfirmId = null;
             geoManualVisit(stop, btn.getAttribute("data-visit-manual"), nowMs());
             geoRenderKeepScroll();
@@ -8578,16 +9113,16 @@
         });
         var applyWheelMin = document.getElementById("apply-wheel-min");
         if (applyWheelMin) applyWheelMin.addEventListener("click", function () {
-          if (ui.openDelaySort != null) applyDelayFrom(ui.openDelaySort, ui.wheelMin);
+          if (ui.openDelayId) applyDelayFrom(ui.openDelayId, ui.wheelMin);
         });
         var applyClock = document.getElementById("apply-clock");
         if (applyClock) applyClock.addEventListener("click", function () {
-          var stop = stops.filter(function (s) { return s.sort === ui.openDelaySort; })[0];
-          if (stop) applyDelayFrom(stop.sort, clockDiffOf(stop));
+          var stop = stopById(ui.openDelayId);
+          if (stop) applyDelayFrom(stop.id, clockDiffOf(stop));
         });
         // Scroll wheels: update preview in place, never full-render while scrolling.
         function refreshWheelPreviews() {
-          var stop = stops.filter(function (s) { return s.sort === ui.openDelaySort; })[0];
+          var stop = stopById(ui.openDelayId);
           var p1 = document.getElementById("wheel-min-preview");
           if (p1) p1.textContent = delayText(ui.wheelMin);
           var b1 = document.getElementById("apply-wheel-min");
@@ -8663,7 +9198,7 @@
         app.querySelectorAll("[data-goto-plan]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             ui.day = btn.getAttribute("data-goto-plan");
-            ui.tab = "plan"; ui.openDelaySort = null; ui.openListId = null; ui.editingWish = null; ui.mapFailed = false;
+            ui.tab = "plan"; ui.openDelayId = null; ui.openListId = null; ui.editingWish = null; ui.mapFailed = false;
             render(); window.scrollTo(0, 0);
           });
         });
@@ -8671,9 +9206,9 @@
           btn.addEventListener("click", function () {
             var stop = stopById(btn.getAttribute("data-now-delay"));
             if (!stop) return;
-            ui.day = stop.day;
+            ui.day = stopDayOf(stop);
             ui.tab = "plan";
-            ui.openDelaySort = stop.sort;
+            ui.openDelayId = stop.id;
             ui.openListId = null;
             render();
             var panel = app.querySelector(".delay-panel");
@@ -8842,6 +9377,8 @@
         ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
+            ui.simOrder = {};
+            ui.planNotice = null;
             ui.geoNotice = null;
             var simDay = effectiveTodayStr();
             if (DAYS.some(function (d) { return d.day === simDay; })) ui.day = simDay;
@@ -8859,6 +9396,8 @@
         ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
+            ui.simOrder = {};
+            ui.planNotice = null;
             ui.geoNotice = null;
             ui.moneyError = null; ui.wishError = null;
             ui.exportMsg = null; ui.importMsg = null;
@@ -8874,6 +9413,8 @@
         ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
+            ui.simOrder = {};
+            ui.planNotice = null;
             ui.geoNotice = null;
             ui.simNotice = "模擬記錄已清除，模擬時間已回到設定時刻，可重新演練。";
             render();
@@ -9344,7 +9885,7 @@
         var ae = document.activeElement;
         if (ui.tab === "map") return; // never rebuild the map under the user; sim clock ticks here
         if (document.visibilityState && document.visibilityState !== "visible") return;
-        if (ui.sensitiveWarn || ui.zoom || ui.phrase || ui.openDelaySort != null || ui.openListId != null ||
+        if (ui.sensitiveWarn || ui.zoom || ui.phrase || ui.openDelayId != null || ui.openListId != null ||
             ui.openVisitEditId != null || ui.pendingImport || ui.backupText || ui.resetConfirmFull || ui.resetConfirmTrip ||
             store.geoPrompts.some(function (p) { return p.kind === "departure-confirm"; })) return;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
