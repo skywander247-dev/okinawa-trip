@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.9 (Immediate feedback under storage purge button) — Root Service Worker
-var CACHE = "okinawa-github-v2.9";
+// Okinawa Trip Assistant v2.10 (System-wide collapsible UI decluttering) — Root Service Worker
+var CACHE = "okinawa-github-v2.10";
 var CORE = [
   "./",
   "./index.html",

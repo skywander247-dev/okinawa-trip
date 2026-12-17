@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.9";
+      var APP_VERSION = "v2.10";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -1992,11 +1992,7 @@
         } else {
           html += '<p class="small dim" style="margin:0.5rem 0 0">還沒有備份紀錄；匯出完整 ZIP 存到手機檔案或雲端，就是一份保險。</p>';
         }
-        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--accent)">' +
-          (saveState.loadedExisting
-            ? "✓ 已載入這支手機先前儲存的資料。手動清除 Safari 網站資料仍會消失，請定期匯出備份 ZIP。"
-            : "資料存在這支手機，完全關閉重開仍在；手動清除 Safari 網站資料會消失，請定期匯出備份 ZIP。") +
-          "</p>";
+
         html += '<ul class="storage-rows">' +
           "<li>我的照片 " + st.myPhotos + " 張 · 清單照片 " + st.checklistPhotos + " 張</li>" +
           "<li>我的清單 " + checklistItemCount() + " 項 · 記帳 " + store.expenses.length +
@@ -2353,9 +2349,13 @@
       }
       function renderMyPhotos(s) {
         var photos = myPhotosOf(s.id);
+        var mpKey = "myphotos-" + s.id;
+        var mpOpen = !!(ui.helpOpen[mpKey] || ui.myPhotoMsg[s.id] ||
+          (ui.myPhotoExpanded && photos.some(function (p) { return p.id === ui.myPhotoExpanded; })));
         var html = '<div class="myphotos" aria-label="我的照片">';
-        html += '<div class="myphotos-head"><h3>我的照片</h3>' +
-          '<span class="badge-fixed">' + photos.length + " 張</span></div>";
+        html += '<details class="help-details sun-details" data-help-key="' + esc(mpKey) + '"' +
+          (mpOpen ? " open" : "") + '><summary><span class="myphotos-head"><h3>我的照片</h3>' +
+          '<span class="badge-fixed">' + photos.length + " 張</span></span></summary>";
         if (photos.length) {
           html += '<div class="myphotos-grid">';
           photos.forEach(function (p) {
@@ -2407,7 +2407,7 @@
         if (ui.myPhotoMsg[s.id])
           html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" role="status">' +
             esc(ui.myPhotoMsg[s.id]) + "</p>";
-        html += "</div>";
+        html += "</details></div>";
         return html;
       }
 
@@ -2743,7 +2743,6 @@
         // 資訊 keeps reference info only.
         // FunPASS
         html += '<h2 class="info-h">沖繩 FunPASS 適用範圍</h2>';
-        html += '<p class="small" style="margin:0.5rem 0 0"><strong>出發前 28 天買五合一方案</strong>；超值系列不含美麗海水族館門票。</p>';
         html += helpDetails("funpass-notes", "FunPASS 購買與使用注意事項",
           '<p>記得<strong>出發前 28 天買沖繩 FunPASS 五合一方案</strong>，效期為預訂後 28 天內有效。' +
           '注意：<strong>FunPASS 超值系列不包含美麗海水族館門票</strong>。適用店家與優惠內容可能變動，使用前請以官方公告為準：' +
@@ -2771,27 +2770,28 @@
 
         // Medical
         html += '<h2 class="info-h">醫療資訊・緊急求助</h2>';
-        html += '<p class="small" style="margin:0.5rem 0 0">緊急先撥 <strong>119</strong>（救護車／消防）；交通事故／治安撥 <strong>110</strong>（警察）。就醫前請先電話確認。</p>';
-        html += helpDetails("hospital-notes", "醫院清單使用說明",
-          '<p>以下醫院依行程區域分組，點「撥打電話」可直接打，點「Google 導航」開路線。診療時間整理自行程檔圖卡，可能變動，就醫前請先電話確認。</p>');
         html += '<div class="emergency-row">' +
           '<a href="tel:119"><span class="num mono">119</span>救護車・消防</a>' +
           '<a class="police" href="tel:110"><span class="num mono">110</span>警察</a></div>';
-        HOSPITALS.forEach(function (g) {
-          html += '<h3 class="info-sub">' + esc(g.group) + "</h3>";
+        html += helpDetails("hospital-notes", "醫院清單使用說明",
+          '<p>緊急先撥 <strong>119</strong>（救護車／消防）；交通事故／治安撥 <strong>110</strong>（警察）。以下醫院依行程區域分組，點「撥打電話」可直接打，點「Google 導航」開路線。診療時間整理自行程檔圖卡，可能變動，就醫前請先電話確認。</p>');
+        HOSPITALS.forEach(function (g, gi) {
+          var cards = "";
           g.items.forEach(function (h) {
-            html += '<article class="hosp-card"><div class="hosp-head"><div>' +
+            cards += '<article class="hosp-card" style="color:var(--text)"><div class="hosp-head"><div>' +
               '<p class="hosp-name">' + esc(h.name) + '</p><p class="hosp-area">' + esc(h.area) + "</p></div>";
-            if (h.h24) html += '<span class="badge-24h">24 小時急診</span>';
-            else if (h.lang) html += '<span class="badge-lang">' + esc(h.lang) + "</span>";
-            html += '</div><p class="hosp-note">' + esc(h.note) + "</p>";
-            html += '<div class="btnrow"><a class="btn primary" href="' + telHref(h.tel) + '">撥打 ' + esc(h.tel) + "</a>" +
+            if (h.h24) cards += '<span class="badge-24h">24 小時急診</span>';
+            else if (h.lang) cards += '<span class="badge-lang">' + esc(h.lang) + "</span>";
+            cards += '</div><p class="hosp-note">' + esc(h.note) + "</p>";
+            cards += '<div class="btnrow"><a class="btn primary" href="' + telHref(h.tel) + '">撥打 ' + esc(h.tel) + "</a>" +
               '<a class="btn" href="' + esc(hospNavUrl(h)) + '" target="_blank" rel="noopener noreferrer">Google 導航</a></div>';
-            html += "</article>";
+            cards += "</article>";
           });
+          html += helpDetails("hosp-group-" + gi, g.group + "（" + g.items.length + " 間）", cards);
         });
-        html += infoImage("assets/hospitals.png", "沖繩就醫圖卡（醫院電話與診療時間）",
-          "沖繩醫院圖卡：協同病院、德洲会病院、北部病院等電話與診療時間");
+        html += helpDetails("hosp-raw-img", "查看原始就醫圖卡",
+          infoImage("assets/hospitals.png", "沖繩就醫圖卡（醫院電話與診療時間）",
+            "沖繩醫院圖卡：協同病院、德洲会病院、北部病院等電話與診療時間"));
 
         // Symptoms
         html += '<h2 class="info-h">症狀說明・日文指認卡</h2>';
@@ -2810,8 +2810,9 @@
         });
         html += "</div>";
         html += '<p class="small dim" style="margin:0.75rem 0 0">搭計程車時：司機先生，請帶我去＿＿。→「＿＿に行きたいです。」</p>';
-        html += infoImage("assets/symptoms.png", "症狀說明圖卡（日文／中文對照）",
-          "症狀說明圖卡：發燒、鼻塞、頭痛等日文說法對照");
+        html += helpDetails("sym-raw-img", "查看原始症狀圖卡",
+          infoImage("assets/symptoms.png", "症狀說明圖卡（日文／中文對照）",
+            "症狀說明圖卡：發燒、鼻塞、頭痛等日文說法對照"));
 
         return html;
       }
@@ -4635,12 +4636,15 @@
             (ui.reviewMode === "mine"
               ? "先到行程卡「我的照片」上傳，或切換到「景點照片」。" : "") + "</p>";
         }
-        html += '<div style="margin-top:1.25rem;border-top:2px dashed var(--border);padding-top:1rem">' +
-          "<h3>匯出回顧影片</h3>";
+        var videoExpOpen = !!(ui.helpOpen["video-export-section"] || ui.videoExporting ||
+          (ui.pendingExport && ui.pendingExport.kind === "video") || ui.videoMsg || ui.videoError);
+        html += '<div style="margin-top:1.1rem;border-top:2px dashed var(--border);padding-top:0.75rem">' +
+          '<details class="help-details sun-details" data-help-key="video-export-section"' +
+          (videoExpOpen ? " open" : "") + '><summary><h3>匯出回顧影片</h3></summary>';
         if (videoRecorderSupported()) {
-          html += '<p class="small dim" style="margin:0.25rem 0 0">最多前 60 張、每張 ' +
-            ui.reviewSeconds + " 秒，錄製時保持畫面開啟。錄製完成後，還要按「分享／儲存影片檔」才算存到手機。</p>";
           html += helpDetails("video-export-how", "影片匯出說明",
+            '<p>最多前 60 張、每張 ' + ui.reviewSeconds +
+            ' 秒，錄製時保持畫面開啟。錄製完成後，還要按「分享／儲存影片檔」才算存到手機。</p>' +
             '<p>在這支裝置上即時錄製幻燈片成影片，格式依瀏覽器支援為 WebM 或 MP4。iPhone Safari 支援度不一，若失敗請改用電腦瀏覽器開啟本頁匯出。</p>');
           html += '<div class="btnrow"><button type="button" class="btn warn-btn" data-video-export="1"' +
             (ui.videoExporting || !slides.length ? " disabled" : "") + ">" +
@@ -4664,7 +4668,7 @@
         if (ui.videoError)
           html += '<p role="alert" class="small" style="margin:0.5rem 0 0;font-weight:700;color:var(--warn-text)">' +
             esc(ui.videoError) + "</p>";
-        html += "</div></section></div>";
+        html += "</details></div></section></div>";
         return html;
       }
 
@@ -6405,47 +6409,15 @@
       function renderDelayPanel(s, delay, delayFromStop) {
         var planned = s.endMin != null ? s.endMin : s.startMin;
         var html = '<section class="delay-panel" aria-label="從' + esc(s.title) + '起延誤調整">';
-        html += "<h4>從這一站起調整</h4>";
-        html += '<p class="sub">' + (s.fixed
-          ? "這一站不可提早離開（固定場次／航班），延誤調整不會移動它；提早按「我離開了」會跳確認，趕不上會紅字警示。"
-          : s.deadlineStop
-            ? "這一站是期限型：" + fmt(s.deadlineMin) + " 前" +
-              (s.deadlineKind === "depart" ? "離開" : "抵達") +
-              "。可提早離開、不跳確認；推算會遲到時紅字警示，延誤會順延後續行程。"
-            : "調整的是離開這一站的時間；後續連鎖推算，空檔與不可提早離開站會吸收延誤。") + "</p>";
-        html += helpDetails("delay-ripple", "延誤推算說明",
-          '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
-        if (delay.offsetMin !== 0 && delay.anchorId === s.id && !delayHasImpact(s, delay.offsetMin))
-          html += '<p class="sub" style="font-weight:700;color:var(--accent)">目前延誤已被後面的空檔或不可提早離開站吸收，後續行程時間不變。</p>';
         var thisShift = schedOf(s).shiftEnd;
-        html += '<p class="small" style="margin:0.5rem 0 0">這一站目前離開時間：<strong class="mono">' +
+        html += '<p class="small" style="margin:0">目前離開時間：<strong class="mono">' +
           (thisShift > 0 ? "延誤 +" + thisShift + " 分" : thisShift < 0 ? "提早 " + (-thisShift) + " 分" : "準時") + "</strong>";
         if (delay.offsetMin !== 0 && delay.fromSort !== s.sort)
-          html += '<span class="dim">（從「' + esc(delayFromStop ? delayFromStop.title : "") + "」起；套用後改為從這一站起計算）</span>";
+          html += '<span class="dim">（原從「' + esc(delayFromStop ? delayFromStop.title : "") + "」起；套用後改從此站算）</span>";
         html += "</p>";
-        // Automatic geolocation for this stop: radius preset + actual times.
-        var visit = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
-        var radius = geoRadiusFor(s);
-        var override = Number(store.geoRadius[String(s.id)]) || 0;
-        html += '<div class="wheel-block"><h4>自動定位（這一站）</h4>';
-        html += '<p class="sub">判定半徑 <strong>' + radius + " 公尺</strong>；停留滿 10 分鐘記抵達，離開超過 " +
-          geoExitRadiusFor(s) + " 公尺持續 5 分鐘記離開。" +
-          (store.geoEnabled ? "" : "目前自動定位關閉，可在「管理」分頁開啟。") + "</p>";
-        if (visit && (visit.arrivedAt || visit.departedAt)) {
-          html += '<p class="small" style="margin:0.5rem 0 0">實際' +
-            (visit.arrivedAt ? "抵達 <strong class=\"mono\">" + jstTime(new Date(visit.arrivedAt)) + "</strong>" : "") +
-            (visit.arrivedAt && visit.departedAt ? "・" : "") +
-            (visit.departedAt ? "離開 <strong class=\"mono\">" + jstTime(new Date(visit.departedAt)) + "</strong>" : "") +
-            ' <span class="dim">（' + esc(ui.simEnabled ? "模擬記錄" : geoVisitSourceText(visit)) + "）</span></p>";
-        }
-        html += '<div class="geo-radius-row"><label for="geo-radius-' + s.id + '">判定半徑微調</label>' +
-          '<select id="geo-radius-' + s.id + '" data-geo-radius="' + esc(s.id) + '" aria-label="判定半徑微調：' + esc(s.title) + '"' + (ui.simEnabled ? " disabled" : "") + ">";
-        html += '<option value="0"' + (override === 0 ? " selected" : "") + ">建議值 " +
-          (s.radius || radius) + " 公尺</option>";
-        [75, 100, 150, 200, 250, 300, 350, 450, 550, 600].forEach(function (r) {
-          html += '<option value="' + r + '"' + (override === r ? " selected" : "") + ">" + r + " 公尺</option>";
-        });
-        html += "</select></div></div>";
+        if (delay.offsetMin !== 0 && delay.anchorId === s.id && !delayHasImpact(s, delay.offsetMin))
+          html += '<p class="sub" style="font-weight:700;color:var(--accent)">目前延誤已被後面的空檔或不可提早離開站吸收，後續行程時間不變。</p>';
+        // Primary quick actions first
         html += '<div class="btnrow">';
         [10, 20, 30].forEach(function (n) {
           html += '<button type="button" class="btn warn-btn" data-delay-quick="' + n +
@@ -6454,32 +6426,66 @@
         html += '<button type="button" class="btn" data-delay-quick="-10" aria-label="從' + esc(s.title) + '起提早 10 分鐘">提早 10 分</button>';
         html += '<button type="button" class="btn" data-delay-reset="1" aria-label="從' + esc(s.title) + '起延誤歸零">歸零</button>';
         html += "</div>";
-        // Wheel 1: delay minutes
-        html += '<div class="wheel-block"><h4>捲動選延誤分鐘</h4>' +
-          '<p class="sub">滑動捲輪選分鐘（5 分鐘一格）</p>';
-        html += '<div class="wheel-row">' + wheelHtml("min", minuteWheelOptions(), ui.wheelMin, "延誤分鐘捲輪：" + s.title, true) + "</div>";
-        html += '<p class="wheel-preview" aria-live="polite">離開這站 <span class="big" id="wheel-min-preview">' +
-          delayText(ui.wheelMin) + "</span></p>";
-        html += '<button type="button" class="btn warn-btn full-btn" id="apply-wheel-min" aria-label="套用捲輪選擇">套用' +
-          (ui.wheelMin === 0 ? "（準時）" : " " + delayText(ui.wheelMin)) + "</button></div>";
-        // Wheel 2: actual departure time
+        // Collapsible fine-tune wheels
         var hourOpts = [], minOpts = [], h, m;
         for (h = 0; h < 24; h++) hourOpts.push({ value: h, label: String(h).padStart(2, "0"), aria: h + "時" });
         for (m = 0; m < 60; m += 5) minOpts.push({ value: m, label: String(m).padStart(2, "0"), aria: m + "分" });
         var cd = clockDiffOf(s);
-        html += '<div class="wheel-block"><h4>捲動選實際出發時間</h4>' +
+        var wheelsBody =
+          '<div><h4 style="margin-top:0.25rem">捲動選延誤分鐘</h4>' +
+          '<p class="sub">滑動捲輪選分鐘（5 分鐘一格）</p>' +
+          '<div class="wheel-row">' + wheelHtml("min", minuteWheelOptions(), ui.wheelMin, "延誤分鐘捲輪：" + s.title, true) + "</div>" +
+          '<p class="wheel-preview" aria-live="polite">離開這站 <span class="big" id="wheel-min-preview">' +
+          delayText(ui.wheelMin) + "</span></p>" +
+          '<button type="button" class="btn warn-btn full-btn" id="apply-wheel-min" aria-label="套用捲輪選擇">套用' +
+          (ui.wheelMin === 0 ? "（準時）" : " " + delayText(ui.wheelMin)) + "</button></div>" +
+          '<div class="wheel-block"><h4>捲動選實際出發時間</h4>' +
           '<p class="sub">這站原定' + (s.endMin != null ? "結束／出發" : "開始") + " " + fmt(planned) +
-          "，捲到實際離開時間自動算延誤</p>";
-        html += '<div class="wheel-row"><div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;color:var(--dim);margin:0">時</p>' +
+          "，捲到實際離開時間自動算延誤</p>" +
+          '<div class="wheel-row"><div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;color:var(--dim);margin:0">時</p>' +
           wheelHtml("hour", hourOpts, ui.clockHour, "實際出發小時捲輪：" + s.title, false) + "</div>" +
           '<span class="mono" style="padding-top:5.5rem;font-size:1.25rem;font-weight:700" aria-hidden="true">:</span>' +
           '<div><p class="cap" style="text-align:center;font-size:0.75rem;font-weight:600;color:var(--dim);margin:0">分</p>' +
-          wheelHtml("clockmin", minOpts, ui.clockMin, "實際出發分鐘捲輪：" + s.title, false) + "</div></div>";
-        html += '<p class="wheel-preview" aria-live="polite">實際出發 <strong class="mono" id="clock-preview">' +
+          wheelHtml("clockmin", minOpts, ui.clockMin, "實際出發分鐘捲輪：" + s.title, false) + "</div></div>" +
+          '<p class="wheel-preview" aria-live="polite">實際出發 <strong class="mono" id="clock-preview">' +
           fmt(ui.clockHour * 60 + ui.clockMin) + "</strong>，原定 " + fmt(planned) +
-          '，<span class="big" id="clock-diff-preview">' + delayText(cd) + "</span></p>";
-        html += '<button type="button" class="btn warn-btn full-btn" id="apply-clock" aria-label="套用實際出發時間">套用' +
+          '，<span class="big" id="clock-diff-preview">' + delayText(cd) + "</span></p>" +
+          '<button type="button" class="btn warn-btn full-btn" id="apply-clock" aria-label="套用實際出發時間">套用' +
           (cd === 0 ? "（準時）" : " " + delayText(cd)) + "</button></div>";
+        html += helpDetails("delay-wheels", "捲輪自訂分鐘／實際出發時間", wheelsBody);
+        // Collapsible per-stop geofence radius & actual times
+        var visit = ui.simEnabled ? (ui.simVisits[s.id] || null) : geoVisit(s.id);
+        var radius = geoRadiusFor(s);
+        var override = Number(store.geoRadius[String(s.id)]) || 0;
+        var geoBody = '<p class="sub" style="margin-top:0">判定半徑 <strong>' + radius +
+          " 公尺</strong>；停留滿 10 分鐘記抵達，離開超過 " + geoExitRadiusFor(s) +
+          " 公尺持續 5 分鐘記離開。" + (store.geoEnabled ? "" : "目前自動定位關閉，可在「管理」分頁開啟。") + "</p>";
+        if (visit && (visit.arrivedAt || visit.departedAt)) {
+          geoBody += '<p class="small" style="margin:0.4rem 0 0">實際' +
+            (visit.arrivedAt ? "抵達 <strong class=\"mono\">" + jstTime(new Date(visit.arrivedAt)) + "</strong>" : "") +
+            (visit.arrivedAt && visit.departedAt ? "・" : "") +
+            (visit.departedAt ? "離開 <strong class=\"mono\">" + jstTime(new Date(visit.departedAt)) + "</strong>" : "") +
+            ' <span class="dim">（' + esc(ui.simEnabled ? "模擬記錄" : geoVisitSourceText(visit)) + "）</span></p>";
+        }
+        geoBody += '<div class="geo-radius-row"><label for="geo-radius-' + s.id + '">判定半徑微調</label>' +
+          '<select id="geo-radius-' + s.id + '" data-geo-radius="' + esc(s.id) + '" aria-label="判定半徑微調：' + esc(s.title) + '"' + (ui.simEnabled ? " disabled" : "") + ">" +
+          '<option value="0"' + (override === 0 ? " selected" : "") + ">建議值 " + (s.radius || radius) + " 公尺</option>";
+        [75, 100, 150, 200, 250, 300, 350, 450, 550, 600].forEach(function (r) {
+          geoBody += '<option value="' + r + '"' + (override === r ? " selected" : "") + ">" + r + " 公尺</option>";
+        });
+        geoBody += "</select></div>";
+        html += helpDetails("delay-geo", "此站自動定位半徑微調（" + radius + " 公尺）", geoBody);
+        // Collapsible rule explanation (including per-stop constraint note)
+        var stopRuleText = s.fixed
+          ? "這一站不可提早離開（固定場次／航班），延誤調整不會移動它；提早按「我離開了」會跳確認，趕不上會紅字警示。"
+          : s.deadlineStop
+            ? "這一站是期限型：" + fmt(s.deadlineMin) + " 前" +
+              (s.deadlineKind === "depart" ? "離開" : "抵達") +
+              "。可提早離開、不跳確認；推算會遲到時紅字警示，延誤會順延後續行程。"
+            : "調整的是離開這一站的時間；後續連鎖推算，空檔與不可提早離開站會吸收延誤。";
+        html += helpDetails("delay-ripple", "延誤推算說明",
+          "<p>" + esc(stopRuleText) + "</p>" +
+          '<p>連鎖推算：後續站依「前站結束＋車程」逐站推算，空檔與不可提早離開站（玻璃船、回程航班）會吸收延誤（趕上玻璃船後，後面不再被多延）；期限型站（取車、還車、退房、抵達機場）會跟著順延，推算遲到會紅字警示，提早離開不跳確認。</p>');
         html += "</section>";
         return html;
       }
@@ -6488,23 +6494,23 @@
         var items = wishItems(s.id);
         var prog = wishProgress(s.id);
         var html = '<section class="wish-panel" aria-label="我的清單：' + esc(s.title) + '">';
-        html += "<h4>我的清單" +
-          (prog.total ? ' <span class="wish-progress">已完成 ' + prog.done + "/" + prog.total + "</span>" : "") +
-          "</h4>";
-        html += '<p class="sub">在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>';
-        html += helpDetails("wish-storage", "清單與照片的儲存說明",
-          '<p>按「新增」即自動儲存，不需再按儲存；清單上方會顯示「✓ 已儲存 時間」，若顯示「儲存失敗」請先匯出完整備份 ZIP。還沒按新增的文字與已選照片也會先暫存在這支手機，關閉程式重開會還原。</p>' +
+        html += helpDetails("wish-storage",
+          "我的清單說明" + (prog.total ? "（已完成 " + prog.done + "/" + prog.total + "）" : ""),
+          '<p>在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>' +
+          (saveState.failed ? "" : saveStatusHtml()) +
+          '<p>按「新增」即自動儲存，不需再按儲存；還沒按新增的文字與已選照片也會先暫存在這支手機，關閉程式重開會還原。</p>' +
           '<p>按「加照片」可<strong>一次勾選多張照片</strong>，也可以只放照片、不填文字。照片會壓縮並移除定位資訊，存在這支手機的大容量區（IndexedDB），與文字分開存放，照片再多也不會擠掉文字；不會同步到其他裝置。請固定用同一個網址（或主畫面圖示）開啟；換其他瀏覽器或 LINE 內建瀏覽器開啟資料不互通，看起來會像照片遺失，也不要用無痕模式。容量與上次備份時間可在「管理」分頁看；建議定期在「管理」分頁匯出完整備份 ZIP（含完整照片）當保險。請勿輸入訂位代號、護照、電話、Email 等敏感資料，偵測到會跳警示。</p>' +
           '<p><strong>iPhone 小提醒：</strong>若之前授權 Safari「限制取用照片」，點加照片時 iOS 會先跳出管理授權畫面，此時按右上角藍色「✓」會把已授權的那張照片直接送出；建議到 iPhone「設定 → App → Safari → 照片」改為「完整取用」，即可一次自由勾選多張照片，按取消也不會誤送出。</p>' +
           (wishStoragePersisted === true
             ? '<p>本機儲存保護：已啟用。</p>'
             : wishStoragePersisted === false
               ? '<p>本機儲存保護：瀏覽器未核准，更建議定期匯出完整備份 ZIP當保險。</p>'
-              : ""));
+              : ""),
+          "sun-details");
+        if (saveState.failed) html += saveStatusHtml();
         if (ui.wishPhotoBusy) html += '<p class="wish-notice" role="status">照片處理中…</p>';
         if (ui.wishNotice) html += '<p class="wish-notice" role="status">' + esc(ui.wishNotice) + "</p>";
         if (ui.wishError) html += '<p class="wish-error" role="alert">' + esc(ui.wishError) + "</p>";
-        html += saveStatusHtml();
         WISH_CATS.forEach(function (cat) {
           var catItems = items.filter(function (w) { return w.cat === cat.key; });
           html += '<div class="wish-cat"><h5>' + esc(cat.label) + "</h5>";
@@ -7034,7 +7040,6 @@
         dayMapStops = stops;
         var html = '<section class="card" aria-label="本日行程點位置">';
         html += '<h2>本日行程點位置</h2>';
-        html += '<p class="small dim" style="margin:0.25rem 0 0">編號依行程順序，點標記或下方清單看該站資訊。</p>';
         html += helpDetails("map-how", "地圖說明",
           '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。點地圖右上角「我的位置」可即時顯示目前定位並置中，再點一次即關閉並回到本日行程全覽（不影響「管理」分頁的自動打卡設定）。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。</p>');
         var selected = null, selectedNum = 0;
@@ -7324,7 +7329,7 @@
           " 站 · 記帳 " + store.expenses.length + " 筆 · 清單 " + checklistItemCount() +
           " 項（照片 " + checklistPhotoCount() + " 張）· 實際時間 " + actualStopCount() +
           " 站 · 我的照片 " + myPhotoCount(null) + " 張</p>";
-        html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700;background:var(--warn-bg);border-radius:12px;padding:0.6rem 0.75rem;line-height:1.7">匯出分兩步：先按「匯出完整備份 ZIP」產生檔案，再按出現的紅色按鈕存到手機（分享選單選「儲存到檔案」，或在新分頁存檔）。只產生檔案還不算存到手機。</p>';
+
         html += '<div class="btnrow">' +
           '<button type="button" class="btn primary" data-export="zip"' +
           (ui.exportBusy ? " disabled" : "") + ">" +
@@ -7355,7 +7360,6 @@
         if (ui.exportMsg) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.exportMsg) + "</p>";
         html += "</section>";
         html += '<section class="card" aria-label="備份還原"><h2>從備份還原</h2>';
-        html += '<p class="small" style="margin:0.25rem 0 0;font-weight:700;color:var(--warn-text);line-height:1.7">直接選先前匯出的完整備份 ZIP（不必解壓）或備份 JSON。還原會取代目前的記帳、清單與實際時間；完整備份也會還原「我的照片」。</p>';
         html += helpDetails("restore-how", "還原說明",
           '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
         html += '<div class="btnrow"><label class="btn" for="import-file" style="cursor:pointer">選擇備份檔（ZIP或JSON）</label></div>' +
@@ -7461,9 +7465,14 @@
         }
         html += "</details></section>";
 
-        // One-tap reset (moved from 資訊)
+        // One-tap reset (collapsed by default to stay tidy and prevent accidental taps)
         var rc = resetCounts();
-        html += '<section class="card" aria-label="一鍵恢復原狀"><h2>一鍵恢復原狀</h2>';
+        var resetOpen = !!(ui.helpOpen["reset-section"] || ui.resetConfirmTrip ||
+          ui.resetConfirmFull || ui.resetNotice || resetUndoSnapshot);
+        html += '<section class="card" aria-label="一鍵恢復原狀">';
+        html += '<details class="help-details sun-details" data-help-key="reset-section"' +
+          (resetOpen ? " open" : "") + '><summary><h2>一鍵恢復原狀</h2>' +
+          '<span class="sun-summary-meta">打卡 ' + rc.visits + " 站・延誤 " + rc.delayDays + " 天</span></summary>";
         html += helpDetails("reset-how", "恢復範圍說明",
           '<p>在一般模式按了「我到了／我離開了」、延誤順延或略過站點，不必逐站清除，在這裡一鍵回到原定行程。行程內容（站點、時間、MapCode、電話）與每站「我的照片」（目前 ' +
           rc.myPhotos + ' 張）永遠保留。</p>');
@@ -7518,7 +7527,7 @@
           }
           html += "</div>";
         }
-        html += "</section>";
+        html += "</details></section>";
 
         // App install & safety notes (moved from 資訊)
         html += '<section class="card" aria-label="使用與安全說明"><h2>使用與安全說明</h2>';
@@ -7655,12 +7664,10 @@
           (amountNum > 0 && rate.rate != null
             ? jpy(amountNum) + " \u2248 NT$" + Math.round(amountNum * rate.rate).toLocaleString()
             : '<span class="small dim" style="font-weight:400">輸入日圓金額，即時換算台幣</span>') + "</p>";
-        html += '<p class="small dim" style="margin:0.15rem 0 0">依目前匯率 \u00a51 = NT$' + rate.rate.toFixed(4) +
-          (ui.rateRefreshing ? "（匯率更新中…）" : "") +
-          (editing ? "估算；儲存後保留原鎖定匯率" : "，記帳時鎖定此匯率") +
-          '。<span id="exp-tax-label">此金額以「' + taxModeLabel(ui.taxFreeMode) +
-          '」記錄，切換含稅／未稅不會改金額。' +
-          (!ui.taxFreeOpen && ui.taxFreeNotice ? esc(ui.taxFreeNotice) : "") + "</span></p>";
+        html += '<p class="small dim" style="margin:0.15rem 0 0">匯率 \u00a51 = NT$' + rate.rate.toFixed(4) +
+          (ui.rateRefreshing ? "（更新中…）" : "") +
+          ' · <span id="exp-tax-label">以「' + taxModeLabel(ui.taxFreeMode) + '」記錄' +
+          (!ui.taxFreeOpen && ui.taxFreeNotice ? "（" + esc(ui.taxFreeNotice) + "）" : "") + "</span></p>";
         // Tax-free check, integrated into this form and sharing the amount
         // above (same-store same-day total). Collapsed by default so plain
         // entries stay short; choosing the \u8cfc\u7269 category opens it.
@@ -7694,10 +7701,9 @@
             fmt(s.startMin) + " " + esc(s.title) + "</option>";
         });
         html += "</select></label>";
-        html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐" value="' + esc(ui.expNote) + '"></label>';
-        html += '<p class="small dim" style="margin:0.25rem 0 0">備註請勿寫訂位代號、護照、電話等敏感資料。</p>';
+        html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐（勿寫訂位代號等敏感資料）" value="' + esc(ui.expNote) + '"></label>';
         if (ui.moneyError) html += '<p class="error">' + esc(ui.moneyError) + "</p>";
-        html += saveStatusHtml("記帳");
+        if (saveState.failed) html += saveStatusHtml("記帳");
         html += '<button type="button" class="btn primary full-btn" id="add-expense">' +
           (editing ? "儲存修改" : "記帳") + "</button>";
         if (editing) html += '<button type="button" class="btn full-btn" id="cancel-edit-expense">取消編輯</button>';
@@ -7728,9 +7734,15 @@
         }
         html += "</section>";
 
-        // Rate card
-        html += '<section class="card" aria-label="匯率設定"><h2>匯率設定（日圓 → 台幣）</h2>';
-        html += '<p style="margin:0.25rem 0 0"><span class="rate-big mono">¥1 = NT$' + rate.rate.toFixed(4) + "</span>" +
+        // Rate card (collapsed by default; summary shows live rate)
+        var rateCardOpen = !!(ui.helpOpen["money-rate-card"] || ui.rateError);
+        html += '<section class="card" aria-label="匯率設定">';
+        html += '<details class="help-details sun-details" data-help-key="money-rate-card"' +
+          (rateCardOpen ? " open" : "") + '><summary><h2>匯率設定</h2>' +
+          '<span class="sun-summary-meta mono">¥1 = NT$' + rate.rate.toFixed(4) +
+          (rate.source === "manual" ? "・手動" : "") +
+          (ui.rateRefreshing ? "・更新中…" : "") + "</span></summary>";
+        html += '<p style="margin:0.5rem 0 0"><span class="rate-big mono">¥1 = NT$' + rate.rate.toFixed(4) + "</span>" +
           '<span class="small dim" style="margin-left:0.5rem">¥10,000 ≈ NT$' + Math.round(10000 * rate.rate).toLocaleString() + "</span></p>";
         html += '<p class="small dim" style="margin:0.25rem 0 0">';
         if (rate.source === "manual") html += "手動匯率（" + esc(rate.date || "") + " 設定，優先使用）";
@@ -7743,19 +7755,17 @@
         html += "</p>";
         if (ui.rateError)
           html += '<p class="small" style="margin:0.25rem 0 0;color:var(--warn-text)">' + esc(ui.rateError) + "</p>";
-        // No update button: the rate refreshes automatically whenever
-        // the 記帳 tab is tapped. Only a manual rate needs an action
-        // here, to hand control back to the automatic rate.
         if (rate.source === "manual")
           html += '<div class="btnrow"><button type="button" class="btn" id="clear-manual">改用自動匯率</button></div>';
-        html += '<div style="display:flex;align-items:flex-end;gap:0.5rem;margin-top:1rem">' +
+        html += '<div style="display:flex;align-items:flex-end;gap:0.5rem;margin-top:0.85rem">' +
           '<label class="field" style="flex:1;margin-top:0">手動匯率（NT$/¥，離線備用）' +
           '<input class="input" id="manual-rate" type="number" inputmode="decimal" step="0.0001" placeholder="例如 0.2050" value="' + esc(ui.manualInput) + '"></label>' +
           '<button type="button" class="btn" id="set-manual">設定</button></div>';
         html += helpDetails("money-storage", "記帳儲存與匯率說明",
+          (saveState.failed ? "" : saveStatusHtml("記帳")) +
           '<p>匯率會在每次點「記帳」分頁時自動更新，不需要另外按更新；連不上匯率來源時沿用上次匯率，再點一次「記帳」會自動重試。設定手動匯率後以手動匯率優先，自動更新不會覆蓋，按「改用自動匯率」才恢復自動更新。</p>' +
-          '<p>記帳僅存在這支手機，不會同步；每筆鎖定記帳當下匯率，台幣合計以鎖定匯率計算。換手機或清除瀏覽資料前，請先到「管理」分頁匯出完整備份 ZIP，之後可在同一分頁「從備份還原」救回。</p>');
-        html += "</section>";
+          '<p>記帳僅存在這支手機，不會同步；每筆鎖定記帳當下匯率，台幣合計以鎖定匯率計算。切換含稅／未稅只記錄這筆金額的性質、不會改動輸入金額。換手機或清除瀏覽資料前，請先到「管理」分頁匯出完整備份 ZIP，之後可在同一分頁「從備份還原」救回。</p>');
+        html += "</details></section>";
 
         html += "</div>";
         return html;
@@ -7813,6 +7823,20 @@
         app.querySelectorAll("details[data-help-key]").forEach(function (el) {
           el.addEventListener("toggle", function () {
             ui.helpOpen[el.getAttribute("data-help-key")] = el.open;
+            if (el.open) {
+              el.querySelectorAll("[data-wheel]").forEach(function (wheel) {
+                var kind = wheel.getAttribute("data-wheel");
+                var items = wheel.querySelectorAll(".wheel-item");
+                var current = kind === "min" ? ui.wheelMin
+                  : kind === "hour" ? ui.clockHour
+                  : kind === "prompt-hour" ? ui.geoPromptHour
+                  : kind === "prompt-min" ? ui.geoPromptMin
+                  : ui.clockMin;
+                var idx = 0;
+                items.forEach(function (it, i) { if (Number(it.getAttribute("data-wheel-value")) === current) idx = i; });
+                wheel.scrollTop = idx * 36;
+              });
+            }
           });
         });
         app.querySelectorAll("[data-sensitive-cancel]").forEach(function (btn) {
@@ -8934,9 +8958,8 @@
             b.setAttribute("aria-pressed", String(on));
           });
           var taxLabel = document.getElementById("exp-tax-label");
-          if (taxLabel) taxLabel.textContent = "此金額以「" + taxModeLabel(ui.taxFreeMode) +
-            "」記錄，切換含稅／未稅不會改金額。" +
-            (!ui.taxFreeOpen && ui.taxFreeNotice ? ui.taxFreeNotice : "");
+          if (taxLabel) taxLabel.textContent = "以「" + taxModeLabel(ui.taxFreeMode) + "」記錄" +
+            (!ui.taxFreeOpen && ui.taxFreeNotice ? "（" + ui.taxFreeNotice + "）" : "");
           var applyState = taxFreeApplyState(n, ui.taxFreeMode);
           var applyBtn = document.getElementById("taxfree-apply");
           if (applyBtn) {
