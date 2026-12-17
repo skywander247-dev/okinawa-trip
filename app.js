@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.6";
+      var APP_VERSION = "v2.7";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -718,6 +718,10 @@
         expandedPhotos: {},
         mapFailed: false,
         mapSelectedId: null,
+        mapLocActive: false,
+        mapLocBusy: false,
+        mapLocFix: null,
+        mapLocErr: null,
         rateError: null,
         rateRefreshing: false,
         moneyError: null,
@@ -2828,7 +2832,7 @@
         return parts.join(" · ");
       }
       function distFromMeKm(s) {
-        var fix = ui.geoLastFix;
+        var fix = ui.geoLastFix || (ui.mapLocActive ? ui.mapLocFix : null);
         if (!fix || s.lat == null) return null;
         return distKm({ lat: fix.lat, lng: fix.lng }, s);
       }
@@ -3752,6 +3756,7 @@
         if (!store.geoEnabled || !fix) return "off";
         ui.geoLastFix = fix;
         ui.geoError = null;
+        if (ui.mapLocActive && ui.tab === "map") applyMapUserFix(fix, !mapLocCentered);
         if (fix.acc != null && fix.acc > GEO_MAX_ACC_M) {
           ui.geoIgnoredAcc = fix.acc;
           geoUpdateStatusDom();
@@ -6163,6 +6168,7 @@
 
       function render() {
         clearSchedCache();
+        if (ui.tab !== "map" && (ui.mapLocActive || mapLocWatchId != null)) deactivateMapLocation();
         var day = ui.day;
         var stops = dayStops(day);
         var delay = delayOf(day);
@@ -6287,6 +6293,10 @@
         html += "</main>";
         html += renderOverlays();
 
+        if (dayMapHandle && dayMapHandle.destroy) {
+          try { dayMapHandle.destroy(); } catch (e) {}
+        }
+        dayMapHandle = null;
         app.innerHTML = html;
         bindEvents(stops);
         if (ui.tab === "map") mountDayMap(stops);
@@ -6722,6 +6732,150 @@
       // its zoom/pan; ui.mapSelectedId only restores it after a re-render.
       var dayMapHandle = null;
       var dayMapStops = [];
+      var mapLocWatchId = null;
+      var mapLocCentered = false;
+
+      function stopMapLocationWatch() {
+        if (mapLocWatchId != null && navigator.geolocation) {
+          try { navigator.geolocation.clearWatch(mapLocWatchId); } catch (e) {}
+          mapLocWatchId = null;
+        }
+      }
+
+      function syncMapLocUi() {
+        var btn = document.getElementById("map-loc-btn");
+        if (btn) {
+          btn.setAttribute("aria-pressed", String(!!ui.mapLocActive));
+          btn.setAttribute("aria-label", ui.mapLocActive ? "關閉顯示我的目前位置" : "在地圖上顯示我的目前位置");
+          btn.className = "map-loc-btn" +
+            (ui.mapLocActive ? (ui.mapLocBusy ? " busy" : " on") : "");
+          btn.textContent = ui.mapLocActive
+            ? (ui.mapLocBusy ? "◎ 定位中…" : "● 我的位置")
+            : "◎ 我的位置";
+        }
+        var fitBtn = document.getElementById("map-fit-btn");
+        if (fitBtn) fitBtn.hidden = !ui.mapLocActive;
+        var errEl = document.getElementById("map-loc-err");
+        if (errEl) {
+          if (ui.mapLocErr) {
+            errEl.textContent = ui.mapLocErr + "（點此關閉）";
+            errEl.hidden = false;
+          } else {
+            errEl.textContent = "";
+            errEl.hidden = true;
+          }
+        }
+      }
+
+      function applyMapUserFix(fix, shouldCenter) {
+        if (!fix || fix.lat == null || fix.lng == null) return;
+        ui.mapLocFix = fix;
+        ui.mapLocBusy = false;
+        ui.mapLocErr = null;
+        if (dayMapHandle && dayMapHandle.setUserLocation) {
+          dayMapHandle.setUserLocation(fix, { center: !!shouldCenter, animate: true });
+        }
+        if (shouldCenter) mapLocCentered = true;
+        syncMapLocUi();
+      }
+
+      function startMapLocationWatch() {
+        if (!ui.mapLocActive || ui.tab !== "map") return;
+        if (store.geoEnabled && ui.geoLastFix && (Date.now() - ui.geoLastFix.at < 30000)) {
+          applyMapUserFix(ui.geoLastFix, !mapLocCentered);
+          return;
+        }
+        if (!navigator.geolocation) {
+          ui.mapLocActive = false;
+          ui.mapLocBusy = false;
+          ui.mapLocErr = "此瀏覽器不支援定位功能。";
+          syncMapLocUi();
+          return;
+        }
+        ui.mapLocBusy = !ui.mapLocFix;
+        ui.mapLocErr = null;
+        syncMapLocUi();
+        if (store.geoEnabled && geoWatchId != null) {
+          navigator.geolocation.getCurrentPosition(
+            function (pos) {
+              if (!ui.mapLocActive || ui.tab !== "map") return;
+              applyMapUserFix({
+                lat: pos.coords.latitude, lng: pos.coords.longitude,
+                acc: pos.coords.accuracy, at: pos.timestamp || Date.now()
+              }, !mapLocCentered);
+            },
+            function (err) {
+              if (!ui.mapLocActive) return;
+              if (err && err.code === 1) {
+                ui.mapLocActive = false;
+                ui.mapLocBusy = false;
+                ui.mapLocErr = "定位權限被拒絕，請在 Safari 網站設定允許位置存取。";
+                if (dayMapHandle && dayMapHandle.setUserLocation) dayMapHandle.setUserLocation(null);
+              } else if (!ui.mapLocFix) {
+                ui.mapLocErr = "暫時抓不到位置（室內或訊號弱），持續嘗試中…";
+              }
+              syncMapLocUi();
+            },
+            { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+          );
+          return;
+        }
+        if (mapLocWatchId != null) return;
+        mapLocWatchId = navigator.geolocation.watchPosition(
+          function (pos) {
+            if (!ui.mapLocActive || ui.tab !== "map") {
+              stopMapLocationWatch();
+              return;
+            }
+            applyMapUserFix({
+              lat: pos.coords.latitude, lng: pos.coords.longitude,
+              acc: pos.coords.accuracy, at: pos.timestamp || Date.now()
+            }, !mapLocCentered);
+          },
+          function (err) {
+            if (!ui.mapLocActive) return;
+            if (err && err.code === 1) {
+              stopMapLocationWatch();
+              ui.mapLocActive = false;
+              ui.mapLocBusy = false;
+              ui.mapLocErr = "定位權限被拒絕，請在 Safari 網站設定允許位置存取。";
+              if (dayMapHandle && dayMapHandle.setUserLocation) dayMapHandle.setUserLocation(null);
+            } else if (!ui.mapLocFix) {
+              ui.mapLocErr = "暫時抓不到位置（室內或訊號弱），持續嘗試中…";
+            }
+            syncMapLocUi();
+          },
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+        );
+      }
+
+      function toggleMapLocation() {
+        if (ui.mapLocActive) {
+          stopMapLocationWatch();
+          ui.mapLocActive = false;
+          ui.mapLocBusy = false;
+          ui.mapLocErr = null;
+          mapLocCentered = false;
+          if (dayMapHandle) {
+            if (dayMapHandle.setUserLocation) dayMapHandle.setUserLocation(null);
+            if (dayMapHandle.fitAll) dayMapHandle.fitAll(true);
+          }
+          syncMapLocUi();
+        } else {
+          ui.mapLocActive = true;
+          ui.mapLocErr = null;
+          mapLocCentered = false;
+          startMapLocationWatch();
+        }
+      }
+
+      function deactivateMapLocation() {
+        stopMapLocationWatch();
+        ui.mapLocActive = false;
+        ui.mapLocBusy = false;
+        ui.mapLocErr = null;
+        mapLocCentered = false;
+      }
 
       function plottedOf(stops) {
         var plotted = [];
@@ -6819,14 +6973,24 @@
         html += '<h2>本日行程點位置</h2>';
         html += '<p class="small dim" style="margin:0.25rem 0 0">編號依行程順序，點標記或下方清單看該站資訊。</p>';
         html += helpDetails("map-how", "地圖說明",
-          '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。在「管理」分頁開啟自動定位後，站點資訊會顯示距你直線距離。</p>');
+          '<p>編號依行程順序；標記重疊時，點下方清單或站點資訊裡的「附近站點」也可切換。點地圖右上角「我的位置」可即時顯示目前定位並置中，再點一次即關閉並回到本日行程全覽（不影響「管理」分頁的自動打卡設定）。座標為地點約略位置，導航請用每站的 Google 導航或 MapCode。</p>');
         var selected = null, selectedNum = 0;
         stops.forEach(function (s, i) {
           if (s.id === ui.mapSelectedId) { selected = s; selectedNum = i + 1; }
         });
         if (!ui.mapFailed) {
+          var locBtnCls = "map-loc-btn" + (ui.mapLocActive ? (ui.mapLocBusy ? " busy" : " on") : "");
+          var locBtnTxt = ui.mapLocActive ? (ui.mapLocBusy ? "◎ 定位中…" : "● 我的位置") : "◎ 我的位置";
           html += '<div class="map-wrap" id="day-map-wrap">' +
             '<div class="map-box" id="day-map" aria-label="本日行程地圖"></div>' +
+            '<div class="map-controls" id="map-controls">' +
+            '<button type="button" class="' + locBtnCls + '" id="map-loc-btn" aria-pressed="' + (!!ui.mapLocActive) +
+            '" aria-label="' + (ui.mapLocActive ? "關閉顯示我的目前位置" : "在地圖上顯示我的目前位置") + '">' + locBtnTxt + "</button>" +
+            '<button type="button" class="map-fit-btn" id="map-fit-btn" aria-label="縮放回本日全部行程點"' +
+            (ui.mapLocActive ? "" : " hidden") + ">回行程</button>" +
+            '<p class="map-loc-err" id="map-loc-err" role="alert"' +
+            (ui.mapLocErr ? "" : " hidden") + ">" + (ui.mapLocErr ? esc(ui.mapLocErr) + "（點此關閉）" : "") + "</p>" +
+            "</div>" +
             '<div class="map-detail" id="map-detail" aria-live="polite"' +
             (selected ? "" : " hidden") + ">" +
             (selected ? mapDetailHtml(selected, selectedNum) : "") + "</div></div>";
@@ -6961,6 +7125,14 @@
             for (var i = 0; i < plotted.length; i++) {
               if (plotted[i].stop.id === ui.mapSelectedId) { dayMapHandle.selectPlace(i); break; }
             }
+          }
+          // Keep user location dot visible across day switches without stealing focus from the new day's stops.
+          if (dayMapHandle && ui.mapLocActive) {
+            mapLocCentered = true;
+            if (ui.mapLocFix && dayMapHandle.setUserLocation) {
+              dayMapHandle.setUserLocation(ui.mapLocFix, { center: false });
+            }
+            startMapLocationWatch();
           }
         } catch (e) { fail(); }
       }
@@ -7630,6 +7802,23 @@
             selectMapStop(stopId, { scrollToMap: true });
           });
         });
+        var mapLocBtn = document.getElementById("map-loc-btn");
+        if (mapLocBtn) {
+          mapLocBtn.addEventListener("click", function () { toggleMapLocation(); });
+        }
+        var mapFitBtn = document.getElementById("map-fit-btn");
+        if (mapFitBtn) {
+          mapFitBtn.addEventListener("click", function () {
+            if (dayMapHandle && dayMapHandle.fitAll) dayMapHandle.fitAll(true);
+          });
+        }
+        var mapLocErr = document.getElementById("map-loc-err");
+        if (mapLocErr) {
+          mapLocErr.addEventListener("click", function () {
+            ui.mapLocErr = null;
+            syncMapLocUi();
+          });
+        }
         var mapDetail = document.getElementById("map-detail");
         if (mapDetail) {
           mapDetail.addEventListener("click", function (ev) {
@@ -9020,6 +9209,7 @@
       // NOT blindly rewrite the store, or a stale tab could overwrite
       // newer data saved by another tab.
       function flushOnHide() {
+        stopMapLocationWatch();
         if (saveState.failed) save();
         if (draftSaveFailed) saveDrafts();
       }
@@ -9030,6 +9220,7 @@
         // fresh intermittent sample immediately so arrival/departure can
         // catch up even if the user closes the app again right away.
         if (!wishPhotoLoadOk) loadWishPhotos();
+        if (ui.mapLocActive && ui.tab === "map") startMapLocationWatch();
         if (!store.geoEnabled) return;
         geoStartWatch();
         geoSampleNow("foreground");

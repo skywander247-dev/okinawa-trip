@@ -1,4 +1,4 @@
-// Okinawa Trip Assistant v2.0 — OpenStreetMap Interactive Map Adapter (Leaflet)
+// Okinawa Trip Assistant v2.7 — OpenStreetMap Interactive Map Adapter (Leaflet)
 // Replaces Meta/fbcdn HatchMaps with standard open-source Leaflet + OSM tiles,
 // so GitHub Pages deployments never hit Referer/CORS blocks and stay lightweight.
 (function (global) {
@@ -87,12 +87,37 @@
       if (opts.onSelectPlace) opts.onSelectPlace(null);
     });
 
-    if (coords.length === 1) {
-      map.setView(coords[0], 14);
-    } else if (coords.length > 1) {
-      map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 14 });
-    } else {
-      map.setView([26.45, 127.85], 10);
+    function fitTripBounds(animate) {
+      try {
+        if (coords.length === 1) {
+          map.setView(coords[0], 14, { animate: !!animate });
+        } else if (coords.length > 1) {
+          map.fitBounds(L.latLngBounds(coords), {
+            padding: [36, 36],
+            maxZoom: 14,
+            animate: !!animate
+          });
+        } else {
+          map.setView([26.45, 127.85], 10, { animate: !!animate });
+        }
+      } catch (e) {}
+    }
+
+    fitTripBounds(false);
+
+    // User location marker + accuracy halo (v2.7: on-demand toggle, non-interactive)
+    var userMarker = null;
+    var userCircle = null;
+    var userIcon = L.divIcon({
+      className: "ok-me-icon",
+      html: '<div class="me-pin" aria-label="我的目前位置"><span class="me-pulse"></span><span class="me-dot"></span></div>',
+      iconSize: [36, 36],
+      iconAnchor: [18, 18]
+    });
+
+    function clearUserLayer() {
+      if (userMarker) { try { map.removeLayer(userMarker); } catch (e) {} userMarker = null; }
+      if (userCircle) { try { map.removeLayer(userCircle); } catch (e) {} userCircle = null; }
     }
 
     // Ensure proper sizing after flex/tab paint on iOS Safari
@@ -113,7 +138,56 @@
           } catch (e) {}
         }
       },
+      setUserLocation: function (loc, viewOpts) {
+        if (!loc || loc.lat == null || loc.lng == null) {
+          clearUserLayer();
+          return;
+        }
+        var ll = [loc.lat, loc.lng];
+        if (!userMarker) {
+          userMarker = L.marker(ll, {
+            icon: userIcon,
+            interactive: false,
+            keyboard: false,
+            zIndexOffset: 900
+          }).addTo(map);
+        } else {
+          userMarker.setLatLng(ll);
+        }
+        var acc = Number(loc.acc);
+        if (isFinite(acc) && acc > 0 && acc <= 5000) {
+          var rad = Math.max(12, acc);
+          if (!userCircle) {
+            userCircle = L.circle(ll, {
+              radius: rad,
+              color: "#1450d8",
+              weight: 2,
+              opacity: 0.65,
+              fillColor: "#12aee8",
+              fillOpacity: 0.2,
+              interactive: false
+            }).addTo(map);
+          } else {
+            userCircle.setLatLng(ll);
+            userCircle.setRadius(rad);
+          }
+        } else if (userCircle) {
+          try { map.removeLayer(userCircle); } catch (e) {}
+          userCircle = null;
+        }
+        if (viewOpts && viewOpts.center) {
+          try {
+            var curZoom = map.getZoom();
+            var targetZoom = Math.min(17, Math.max(curZoom || 15, 15));
+            map.setView(ll, targetZoom, { animate: viewOpts.animate !== false });
+          } catch (e) {}
+        }
+      },
+      fitAll: function (animate) {
+        fitTripBounds(animate !== false);
+      },
       destroy: function () {
+        clearUserLayer();
         try { map.remove(); } catch (e) {}
       }
     };

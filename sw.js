@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.6 (Plan A: 管理 tab & layout cleanup) — Root Service Worker
-var CACHE = "okinawa-github-v2.6";
+// Okinawa Trip Assistant v2.7 (Map my-location toggle) — Root Service Worker
+var CACHE = "okinawa-github-v2.7";
 var CORE = [
   "./",
   "./index.html",

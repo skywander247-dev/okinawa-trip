@@ -958,3 +958,66 @@
       .wish-thumb-cell .wish-thumb-ph {
         margin-left: 0; width: 100%; aspect-ratio: 1 / 1;
       }
+
+      /* v2.7: Floating top-right map location toggle & pulsing user marker */
+      .map-controls {
+        position: absolute; top: 0.6rem; right: 0.6rem; z-index: 6;
+        display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;
+        pointer-events: none;
+      }
+      .map-controls > * { pointer-events: auto; }
+      .map-loc-btn, .map-fit-btn {
+        font-family: var(--font-round); font-weight: 900; line-height: 1.1;
+        border: 3px solid #141419; border-radius: var(--r-pill);
+        background: #ffffff; color: #17171c;
+        box-shadow: 3px 3.5px 0 rgba(20, 20, 25, 0.9);
+        cursor: pointer; white-space: nowrap;
+        -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.15s ease;
+      }
+      .map-loc-btn {
+        font-size: 0.85rem; padding: 0.35rem 0.8rem; min-height: 2.35rem;
+      }
+      .map-loc-btn.busy { background: var(--c-yellow); color: #17171c; }
+      .map-loc-btn.on { background: var(--c-green); color: #173d1e; }
+      .map-fit-btn {
+        font-size: 0.78rem; padding: 0.22rem 0.68rem; min-height: 1.95rem;
+      }
+      .map-fit-btn[hidden] { display: none; }
+      .map-loc-btn:active, .map-fit-btn:active {
+        transform: translate(1.5px, 1.5px);
+        box-shadow: 1.5px 2px 0 rgba(20, 20, 25, 0.9);
+      }
+      .map-loc-btn:focus-visible, .map-fit-btn:focus-visible {
+        outline: 3px dashed var(--c-orange); outline-offset: 2px;
+      }
+      .map-loc-err {
+        margin: 0; max-width: 14.5rem; text-align: left;
+        background: #ffe3b3; color: #9c2b00;
+        border: 2.5px solid #141419; border-radius: var(--r-box);
+        padding: 0.35rem 0.6rem; font-size: 0.76rem; font-weight: 700; line-height: 1.45;
+        box-shadow: 3px 3.5px 0 rgba(20, 20, 25, 0.9); cursor: pointer;
+      }
+      .map-loc-err[hidden] { display: none; }
+      .leaflet-div-icon.ok-me-icon { background: transparent; border: 0; pointer-events: none; }
+      .me-pin {
+        position: relative; width: 36px; height: 36px;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .me-dot {
+        position: relative; z-index: 2; width: 18px; height: 18px; border-radius: 999px;
+        background: #1450d8; border: 3px solid #ffffff;
+        box-shadow: 0 0 0 2.5px #141419, 2px 2.5px 0 rgba(20, 20, 25, 0.85);
+      }
+      .me-pulse {
+        position: absolute; z-index: 1; width: 34px; height: 34px; border-radius: 999px;
+        background: rgba(18, 174, 232, 0.45);
+        animation: mePulse 1.8s ease-out infinite;
+      }
+      @keyframes mePulse {
+        0% { transform: scale(0.55); opacity: 0.85; }
+        100% { transform: scale(1.35); opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .me-pulse { animation: none; opacity: 0.4; }
+      }
