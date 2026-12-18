@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.22 (Phase 2: custom stops with flight boundaries, stay-duration overrides & backlog pocket) — Root Service Worker
-var CACHE = "okinawa-github-v2.22";
+// Okinawa Trip Assistant v2.23 (Custom stop Google Maps coordinates, map plotting & backup/restore summary sync) — Root Service Worker
+var CACHE = "okinawa-github-v2.23";
 var CORE = [
   "./",
   "./index.html",

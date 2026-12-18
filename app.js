@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.22";
+      var APP_VERSION = "v2.23";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -289,6 +289,57 @@
       function stopTimeTag(s) {
         return s.fixed ? "（不可提早離開）" : s.deadlineStop ? "（" + deadlineBadge(s) + "）" : "";
       }
+      function parseCoordInput(raw) {
+        var s = String(raw == null ? "" : raw).trim();
+        if (!s) return { empty: true, lat: null, lng: null };
+        var dec = s;
+        try { dec = decodeURIComponent(s); } catch (e) {}
+        function finish(latVal, lngVal) {
+          var lat = Number(latVal), lng = Number(lngVal);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng))
+            return { error: "座標數字格式不正確，請輸入「26.xxxx, 127.xxxx」。" };
+          if (Math.abs(lat) > 90 && Math.abs(lng) <= 90)
+            return { error: "經緯度順序似乎顛倒，請輸入「緯度, 經度」（沖繩約為 26.xxxx, 127.xxxx）。" };
+          if (lat < -90 || lat > 90 || lng < -180 || lng > 180)
+            return { error: "座標超出合理範圍（緯度 -90～90、經度 -180～180）。" };
+          return {
+            empty: false,
+            lat: Math.round(lat * 1000000) / 1000000,
+            lng: Math.round(lng * 1000000) / 1000000
+          };
+        }
+        // 1. Google Maps exact pin (!3dLAT!4dLNG)
+        var m = dec.match(/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+        if (m) return finish(m[1], m[2]);
+        // 2. Google Maps query/ll/destination parameters
+        m = dec.match(/(?:[?&](?:q|query|ll|destination)=)(-?\d{1,3}\.\d+)\s*[,，\s]\s*(-?\d{1,3}\.\d+)/i);
+        if (m) return finish(m[1], m[2]);
+        // 3. Google Maps viewport (@LAT,LNG)
+        m = dec.match(/@(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+        if (m) return finish(m[1], m[2]);
+        // 4. Plain pair with optional N/S/E/W degree labels
+        var norm = dec.replace(/[，、;；]/g, ",").replace(/°/g, " ").trim();
+        m = norm.match(/^(-?\d{1,3}(?:\.\d+)?)\s*([NS])?\s*[,\s]+\s*(-?\d{1,3}(?:\.\d+)?)\s*([EW])?$/i);
+        if (m) {
+          var la = Number(m[1]), lo = Number(m[3]);
+          if (m[2] && m[2].toUpperCase() === "S") la = -Math.abs(la);
+          if (m[4] && m[4].toUpperCase() === "W") lo = -Math.abs(lo);
+          return finish(la, lo);
+        }
+        if (/maps\.app\.goo\.gl|goo\.gl\/maps/i.test(dec)) {
+          return { error: "Google Maps 短網址不含座標數字；請在 Google Maps 長按地點或點開資訊複製「26.xxxx, 127.xxxx」座標貼上。" };
+        }
+        return { error: "無法辨識座標格式；請貼上「26.2124, 127.6809」或含 @座標 的完整 Google Maps 網址。" };
+      }
+      function formatStopCountText(baseCount, customCount, pocketCount) {
+        var b = Number(baseCount) || 0;
+        var c = Number(customCount) || 0;
+        var p = Number(pocketCount) || 0;
+        var total = b + c;
+        var text = total + " 站" + (c > 0 ? "（原 " + b + "＋自訂 " + c + "）" : "");
+        if (p > 0) text += "・待排口袋 " + p + " 站";
+        return text;
+      }
       function normalizeCustomStop(raw, idx) {
         if (!raw || typeof raw !== "object") return null;
         var title = typeof raw.title === "string" ? raw.title.trim().slice(0, 60) : "";
@@ -305,6 +356,11 @@
         var baseStart = fixedStart != null ? fixedStart : 720;
         var navQ = typeof raw.navQuery === "string" && raw.navQuery.trim()
           ? raw.navQuery.trim().slice(0, 120) : (title + " 沖繩");
+        var lat = (raw.lat != null && raw.lat !== "" && Number.isFinite(Number(raw.lat)) &&
+          Number(raw.lat) >= -90 && Number(raw.lat) <= 90) ? Math.round(Number(raw.lat) * 1000000) / 1000000 : null;
+        var lng = (raw.lng != null && raw.lng !== "" && Number.isFinite(Number(raw.lng)) &&
+          Number(raw.lng) >= -180 && Number(raw.lng) <= 180) ? Math.round(Number(raw.lng) * 1000000) / 1000000 : null;
+        if (lat == null || lng == null) { lat = null; lng = null; }
         return {
           id: id,
           day: day,
@@ -332,8 +388,8 @@
           travelMin: null,
           bufferAfterMin: 0,
           isLodging: false,
-          lat: null,
-          lng: null,
+          lat: lat,
+          lng: lng,
           radius: null,
           funpass: "",
           seq: 10000 + (idx || 0),
@@ -825,6 +881,7 @@
         var n = 0;
         if (Array.isArray(s.expenses)) n += s.expenses.length;
         if (Array.isArray(s.myPhotos)) n += s.myPhotos.length;
+        if (Array.isArray(s.customStops)) n += s.customStops.length;
         if (s.wishlist && typeof s.wishlist === "object")
           Object.keys(s.wishlist).forEach(function (k) {
             if (Array.isArray(s.wishlist[k])) n += s.wishlist[k].length;
@@ -1558,6 +1615,7 @@
             afterId: "AUTO",
             durationMin: String(effectiveDurationOf(st) || 45),
             fixedStart: st.fixedStartMin != null ? fmt(st.fixedStartMin) : "",
+            coordText: (st.lat != null && st.lng != null) ? (st.lat + ", " + st.lng) : "",
             mapcode: st.mapcode || "",
             tel: st.tel || "",
             navQuery: st.navQuery === (st.title + " 沖繩") ? "" : (st.navQuery || ""),
@@ -1572,6 +1630,7 @@
             afterId: "AUTO",
             durationMin: "45",
             fixedStart: "",
+            coordText: "",
             mapcode: "",
             tel: "",
             navQuery: "",
@@ -1637,6 +1696,11 @@
           ui.stopFormErr = "找不到要編輯的自訂行程點。";
           return false;
         }
+        var parsedCoord = parseCoordInput(f.coordText);
+        if (parsedCoord.error) {
+          ui.stopFormErr = parsedCoord.error;
+          return false;
+        }
         var list = activeCustomStops();
         var stopObj = normalizeCustomStop({
           id: existing ? existing.id : undefined,
@@ -1644,6 +1708,8 @@
           title: title,
           durationMin: dur,
           fixedStartMin: fixedStartMin,
+          lat: parsedCoord.lat,
+          lng: parsedCoord.lng,
           mapcode: f.mapcode || "",
           tel: f.tel || "",
           navQuery: f.navQuery || "",
@@ -2940,9 +3006,10 @@
         var counts = {
           photos: myPhotoCount(null),
           checklist: checklistItemCount(),
-          expenses: store.expenses.length
+          expenses: store.expenses.length,
+          customStops: (store.customStops || []).length
         };
-        var hasData = counts.photos + counts.checklist + counts.expenses > 0;
+        var hasData = counts.photos + counts.checklist + counts.expenses + counts.customStops > 0;
         if (!last)
           return hasData
             ? "這支手機還沒有備份紀錄（舊版匯出的備份不會被記錄）。建議到「管理」分頁匯出完整 ZIP，存到手機檔案或雲端當保險。"
@@ -2954,6 +3021,8 @@
         // as data URLs). Older JSON records stored photos=0, so the
         // new-photos diff below still nudges.
         var parts = [];
+        if (counts.customStops - (last.customStops || 0) > 0)
+          parts.push("自訂景點 +" + (counts.customStops - (last.customStops || 0)) + " 站");
         if (counts.photos - last.photos > 0)
           parts.push("照片 +" + (counts.photos - last.photos) + " 張");
         if (counts.checklist - last.checklist > 0)
@@ -2974,6 +3043,8 @@
           at: Date.now(),
           kind: snapshot.kind,
           stops: snapshot.stops,
+          customStops: snapshot.customStops || 0,
+          pocket: snapshot.pocket || 0,
           expenses: snapshot.expenses,
           checklist: snapshot.checklist,
           photos: snapshot.photos,
@@ -3017,6 +3088,7 @@
             (last.kind === "zip"
               ? "完整 ZIP，照片 " + last.photos + " 張、"
               : "JSON，照片 " + last.photos + " 張、") +
+            (last.customStops ? "自訂 " + last.customStops + " 站、" : "") +
             "清單 " + last.checklist + " 項、記帳 " + last.expenses + " 筆）</p>";
         } else {
           html += '<p class="small dim" style="margin:0.5rem 0 0">還沒有備份紀錄；匯出完整 ZIP 存到手機檔案或雲端，就是一份保險。</p>';
@@ -3025,7 +3097,7 @@
         html += '<ul class="storage-rows">' +
           "<li>我的照片 " + st.myPhotos + " 張 · 清單照片 " + st.checklistPhotos + " 張</li>" +
           "<li>我的清單 " + checklistItemCount() + " 項 · 記帳 " + store.expenses.length +
-          " 筆 · 行程 " + STOPS.length + " 站</li>" +
+          " 筆 · 行程 " + formatStopCountText(STOPS.length, (store.customStops || []).length, (store.pocket || []).length) + "</li>" +
           "<li>這支手機的照片（IndexedDB 大容量區）：" + st.photoCount + " 張，約 " +
           fmtBytes(st.photoBytes) +
           (st.draftCount ? "；暫存草稿照片 " + st.draftCount + " 張，約 " + fmtBytes(st.draftBytes) : "") +
@@ -6777,8 +6849,8 @@
             var nextS = idx + 1 < dList.length ? dList[idx + 1] : null;
             var segMin = nextS ? travelBetween(s, nextS).min : (s.travelMin == null ? "" : s.travelMin);
             rows.push([d.day, idx + 1, s.id, fmt(sc.start),
-              (s.endMin != null || sc.isMoved) ? fmt(sc.end) : "",
-              s.title + (sc.isMoved ? "（原定 " + s.day.slice(5).replace("-", "/") + "）" : ""),
+              (s.endMin != null || sc.isMoved || s.custom || hasCustomDuration(s)) ? fmt(sc.end) : "",
+              s.title + (s.custom ? "（自訂景點）" : sc.isMoved ? "（原定 " + s.day.slice(5).replace("-", "/") + "）" : ""),
               s.mapcode || "", s.mapcodeNote || "", s.tel || "", s.telNote || "",
               s.parkNavQuery || "", s.parkMapcode || "",
               s.deadlineMin != null ? fmt(s.deadlineMin) : "",
@@ -6794,6 +6866,16 @@
               epochJstText(v.firstSeenAt), epochJstText(v.lastInsideAt),
               s.notes || ""]);
           });
+        });
+        activePocket().forEach(function (pid, pi) {
+          var ps = stopById(pid);
+          if (!ps) return;
+          rows.push(["待排口袋", pi + 1, ps.id, "", "",
+            ps.title + (ps.custom ? "（自訂景點）" : "（原定 " + ps.day.slice(5).replace("-", "/") + "）"),
+            ps.mapcode || "", ps.mapcodeNote || "", ps.tel || "", ps.telNote || "",
+            ps.parkNavQuery || "", ps.parkMapcode || "", "", "", 0, "", ps.funpass || "", "", "",
+            ps.lat == null ? "" : ps.lat, ps.lng == null ? "" : ps.lng,
+            geoRadiusFor(ps), "", "", "", "", ps.notes || ""]);
         });
         return toCsvText(rows);
       }
@@ -6819,15 +6901,18 @@
       }
       function doExportNow(kind) {
         var rows = exportRows();
+        var csCount = (store.customStops || []).length;
+        var pktCount = (store.pocket || []).length;
+        var stopSummary = formatStopCountText(STOPS.length, csCount, pktCount);
         var csvKinds = {
           "combined-csv": ["沖繩行程合併_", combinedCsvText,
             "合併 CSV 內容：記帳 " + store.expenses.length + " 筆、清單 " +
-              checklistItemCount() + " 項、行程 " + STOPS.length +
-              " 站與實際時間，同一份檔案分段呈現。"],
+              checklistItemCount() + " 項、行程 " + stopSummary +
+              "與實際時間，同一份檔案分段呈現。"],
           "expenses-csv": ["沖繩記帳_", expensesCsvText,
             "記帳 CSV 內容：" + store.expenses.length + " 筆記帳。"],
           "itinerary-csv": ["沖繩行程_", itineraryCsvText,
-            "行程 CSV 內容：" + STOPS.length + " 站行程。"],
+            "行程 CSV 內容：" + stopSummary + "。"],
           "checklist-csv": ["沖繩我的清單_", checklistCsvText,
             "清單 CSV 內容：我的清單 " + checklistItemCount() + " 項。"]
         };
@@ -6860,7 +6945,8 @@
         var packedMine = ids.length - packedChecklist;
         function backupSnapshot(kind) {
           return {
-            kind: kind, failedPhotos: missingCount, stops: STOPS.length,
+            kind: kind, failedPhotos: missingCount,
+            stops: STOPS.length + csCount, customStops: csCount, pocket: pktCount,
             expenses: store.expenses.length, checklist: checklistItemCount(),
             photos: myPhotoCount(null), checklistPhotos: checklistPhotoCount()
           };
@@ -6968,7 +7054,7 @@
             // in markExportHandedOff after share/download actually happens.
             setPendingExport("zip", "沖繩行程備份_" + exportStamp() + ".zip",
               zipStore(files), "application/zip",
-              { summary: "完整備份 ZIP 內容：行程 " + STOPS.length + " 站、記帳 " +
+              { summary: "完整備份 ZIP 內容：行程 " + stopSummary + "、記帳 " +
                   store.expenses.length + " 筆、我的清單 " + checklistItemCount() +
                   " 項（清單照片 " + packedChecklist + "/" + checklistPhotoCount() +
                   " 張）、自動定位實際時間 " + actualStopCount() + " 站、我的照片 " +
@@ -7024,7 +7110,7 @@
           }
           setPendingExport("json", "沖繩行程備份_" + exportStamp() + ".json",
             text, "application/json;charset=utf-8",
-            { summary: "完整備份 JSON 內容：行程 " + STOPS.length + " 站、記帳 " +
+            { summary: "完整備份 JSON 內容：行程 " + stopSummary + "、記帳 " +
                 store.expenses.length + " 筆、我的清單 " + checklistItemCount() +
                 " 項（清單照片 " + packedChecklist + "/" + checklistPhotoCount() +
                 " 張）、我的照片 " + packedMine + "/" + myPhotoCount(null) +
@@ -7324,6 +7410,8 @@
               });
             }).length,
             myPhotos: (storeData.myPhotos || []).length,
+            customStops: (storeData.customStops || []).length,
+            pocket: (storeData.pocket || []).length,
             missingPhotos: missingPhotoFiles,
             visits: Object.keys(storeData.geoVisits || {}).length,
             exportedAt: data.exportedAt || ""
@@ -7522,7 +7610,9 @@
             storageMeta.lastBackup = {
               at: exportedMs,
               kind: parsed.sourceKind === "json" ? "json" : "zip",
-              stops: STOPS.length,
+              stops: STOPS.length + (parsed.summary.customStops || 0),
+              customStops: parsed.summary.customStops || 0,
+              pocket: parsed.summary.pocket || 0,
               expenses: parsed.summary.expenses,
               checklist: parsed.summary.wishlist,
               photos: parsed.summary.myPhotos || 0,
@@ -7532,7 +7622,9 @@
             saveStorageMeta();
           }
           refreshStorageEstimate(false);
-          ui.importMsg = "還原完成：行程 " + STOPS.length + " 站（實際抵達／離開 " +
+          ui.importMsg = "還原完成：行程 " +
+            formatStopCountText(STOPS.length, parsed.summary.customStops || 0, parsed.summary.pocket || 0) +
+            "（實際抵達／離開 " +
             parsed.summary.visits + " 站）、記帳 " + parsed.summary.expenses +
             " 筆、我的清單 " + parsed.summary.wishlist + " 項（清單照片 " +
             (parsed.summary.checklistPhotos || 0) + " 張）、我的照片共 " +
@@ -8324,10 +8416,20 @@
               '<input type="time" class="input" id="sf-time" value="' + esc(f.fixedStart || "") + '">' +
               '<span class="tiny dim" style="display:block;margin-top:0.2rem">' + esc(timeHint) + "</span></label>";
           }
-          var extraOpen = !!(f.mapcode || f.tel || f.navQuery || f.notes || ui.helpOpen["sf-extra"]);
+          var coordPreview = parseCoordInput(f.coordText);
+          var coordHintText = coordPreview.empty
+            ? "填座標後即可在地圖頁顯示編號標記、計算直線距離並參與車程估算（Google Maps 長按地點即可複製座標）"
+            : coordPreview.error
+              ? ("⚠ " + coordPreview.error)
+              : ("✓ 已解析座標：" + coordPreview.lat + ", " + coordPreview.lng + "（將顯示於地圖頁並參與車程估算）");
+          var coordHintColor = coordPreview.empty ? "var(--dim)" : coordPreview.error ? "var(--warn-text)" : "var(--accent)";
+          var extraOpen = !!(f.coordText || f.mapcode || f.tel || f.navQuery || f.notes || ui.helpOpen["sf-extra"]);
           html += '<details class="help-details" data-help-key="sf-extra"' + (extraOpen ? " open" : "") + '>' +
-            '<summary>選填：MapCode、電話、導航關鍵字與備註</summary><div class="help-body">' +
-            '<div class="grid2">' +
+            '<summary>選填：Google Maps 座標、MapCode、電話、導航與備註</summary><div class="help-body">' +
+            '<label class="field">Google Maps 座標（選填，可貼座標或完整地圖網址）' +
+            '<input type="text" class="input" id="sf-coord" maxlength="260" placeholder="例如：26.2153, 127.6887" value="' + esc(f.coordText || "") + '">' +
+            '<span id="sf-coord-hint" class="tiny" style="display:block;margin-top:0.25rem;font-weight:700;color:' + coordHintColor + '">' + esc(coordHintText) + '</span></label>' +
+            '<div class="grid2" style="margin-top:0.55rem">' +
             '<label class="field">MapCode<input type="text" class="input" id="sf-mapcode" maxlength="40" placeholder="例如：33 002 605*00" value="' + esc(f.mapcode || "") + '"></label>' +
             '<label class="field">日本電話<input type="tel" class="input" id="sf-tel" maxlength="30" placeholder="例如：098-851-0009" value="' + esc(f.tel || "") + '"></label>' +
             '</div>' +
@@ -8695,14 +8797,22 @@
       }
 
       function mapDetailHtml(s, num) {
+        var sc = schedOf(s);
+        var hasEnd = (s.endMin != null || sc.isMoved || s.custom || hasCustomDuration(s));
+        var timePrefix = s.custom ? "推算時間 "
+          : (sc.isMoved || sc.isReordered || sc.shiftStart !== 0 || sc.shiftEnd !== 0 || hasCustomDuration(s)) ? "調整時間 "
+          : "原定時間 ";
         var html = '<div class="map-detail-head"><div style="flex:1;min-width:0">' +
           '<p class="map-detail-title"><span class="num-badge">' + num + "</span>" + esc(s.title) +
+          (s.custom ? ' <span class="badge-fixed badge-custom">自訂景點</span>' : "") +
           (isSkipped(s) ? ' <span class="badge-skip">已略過</span>' : "") + "</p>" +
-          '<p class="map-detail-time mono"><span>原定時間 ' + fmt(s.startMin) +
-          (s.endMin != null ? " – " + fmt(s.endMin) : "") +
-          (s.lat == null ? "（地圖未標示此站）" : "") + "</span>" +
+          '<p class="map-detail-time mono"><span>' + timePrefix + fmt(sc.start) +
+          (hasEnd ? " – " + fmt(sc.end) : "") +
+          (s.lat == null
+            ? (s.custom ? "（未填座標，編輯此站補上即可標示）" : "（地圖未標示此站）")
+            : (s.custom ? (" · 座標 " + s.lat + ", " + s.lng) : "")) + "</span>" +
           (s.fixed ? '<span class="badge-fixed">不可提早離開</span>' : "") +
-          (s.deadlineMin != null
+          (s.deadlineMin != null && !sc.isMoved
             ? '<span class="badge-fixed badge-deadline">' +
               (s.fixed ? fmt(s.deadlineMin) + " 前集合" : esc(deadlineBadge(s))) + "</span>"
             : "") +
@@ -8743,7 +8853,7 @@
           nearby.forEach(function (x) {
             html += '<button type="button" class="btn" data-map-nearby="' + esc(x.stop.id) +
               '" aria-label="切換到附近站點：' + esc(x.stop.title) + '">' +
-              x.num + ". " + esc(x.stop.title) + " " + fmt(x.stop.startMin) + "</button>";
+              x.num + ". " + esc(x.stop.title) + " " + fmt(schedOf(x.stop).start) + "</button>";
           });
           html += "</div>";
         }
@@ -8820,8 +8930,9 @@
             '<button type="button" class="map-row-btn" data-map-row="' + s.id +
             '" aria-label="在地圖上選取第 ' + (i + 1) + " 站：" + esc(s.title) + '">' +
             '<span style="font-weight:600"><span class="num-badge">' + (i + 1) + "</span>" + esc(s.title) +
+            (s.custom ? ' <span class="badge-fixed badge-custom" style="margin-left:0.35rem">自訂景點</span>' : "") +
             (isSkipped(s) ? ' <span class="badge-skip">已略過</span>' : "") +
-            '<span class="mono small dim" style="margin-left:0.5rem">' + fmt(s.startMin) + "</span>" +
+            '<span class="mono small dim" style="margin-left:0.5rem">' + fmt(schedOf(s).start) + "</span>" +
             (s.lat == null ? '<span class="tiny dim" style="margin-left:0.5rem">（地圖未標示）</span>' : "") +
             (distFromMeKm(s) != null
               ? '<span class="badge-fixed" style="margin-left:0.5rem">距你直線 ' +
@@ -9101,8 +9212,9 @@
         var html = '<div class="stack">';
         html += renderStorageCapacity();
         html += '<section class="card" aria-label="備份匯出"><h2>備份匯出</h2>';
-        html += '<p class="small dim" style="margin:0.25rem 0 0">行程 ' + STOPS.length +
-          " 站 · 記帳 " + store.expenses.length + " 筆 · 清單 " + checklistItemCount() +
+        html += '<p class="small dim" style="margin:0.25rem 0 0">行程 ' +
+          formatStopCountText(STOPS.length, (store.customStops || []).length, (store.pocket || []).length) +
+          " · 記帳 " + store.expenses.length + " 筆 · 清單 " + checklistItemCount() +
           " 項（照片 " + checklistPhotoCount() + " 張）· 實際時間 " + actualStopCount() +
           " 站 · 我的照片 " + myPhotoCount(null) + " 張</p>";
 
@@ -9126,7 +9238,7 @@
           '<button type="button" class="btn" data-export="checklist-csv"' +
           (ui.exportBusy ? " disabled" : "") + ">清單 CSV</button></div>");
         html += helpDetails("backup-format", "備份內容與儲存步驟說明",
-          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含判定半徑、實際抵達／離開時間、清單文字與清單照片，以及每站「我的照片」）、expenses.csv、itinerary.csv、checklist.csv 與照片檔。JSON 與備份文字同樣包含完整資料與照片，但照片多時檔案較大，保險副本仍建議使用 ZIP。</p>' +
+          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含自訂景點與座標、改期調序、停留分鐘、待排口袋、判定半徑、實際抵達／離開時間、清單文字與清單照片，以及每站「我的照片」）、expenses.csv、itinerary.csv、checklist.csv 與照片檔。JSON 與備份文字同樣包含完整資料與照片，但照片多時檔案較大，保險副本仍建議使用 ZIP。</p>' +
           '<p>iPhone 請按「分享／儲存備份檔」，在分享選單選「儲存到檔案」，完成後才記錄上次備份。若分享選單打不開，改按紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」（或長按選「下載連結的檔案」），回本頁按「我已確認存好了」才記錄；或按「複製備份文字」把完整備份貼到備忘錄，之後用下方「貼上備份文字還原」救回。</p>');
         if (ui.exportBusy)
           html += '<p class="small" style="margin:0.75rem 0 0;font-weight:700" aria-live="polite">正在產生檔案，請稍候…完成後會出現檔案名稱、大小與「分享／儲存」按鈕。</p>';
@@ -9137,7 +9249,7 @@
         html += "</section>";
         html += '<section class="card" aria-label="備份還原"><h2>從備份還原</h2>';
         html += helpDetails("restore-how", "還原說明",
-          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
+          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：自訂景點與座標、改期調序、停留分鐘、待排口袋、記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
         html += '<div class="btnrow"><label class="btn" for="import-file" style="cursor:pointer">選擇備份檔（ZIP或JSON）</label></div>' +
           '<input type="file" id="import-file" accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" aria-label="備份檔（ZIP或JSON）" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
         html += helpDetails("restore-paste", "貼上備份文字還原",
@@ -9154,7 +9266,8 @@
             (ui.pendingImport.fileName ? "：" + esc(ui.pendingImport.fileName) : "") +
             (ps.exportedAt ? "（備份時間 " + esc(fmtBackupTime(Date.parse(ps.exportedAt))) + "）" : "") +
             "</strong><ul style=\"margin:0.5rem 0 0;padding-left:1.25rem\">" +
-            "<li>行程 " + STOPS.length + " 站，實際抵達／離開 " + ps.visits + " 站</li>" +
+            "<li>行程 " + formatStopCountText(STOPS.length, ps.customStops || 0, ps.pocket || 0) +
+            "，實際抵達／離開 " + ps.visits + " 站</li>" +
             "<li>記帳 " + ps.expenses + " 筆（目前 " + store.expenses.length + " 筆）</li>" +
             "<li>我的清單 " + ps.wishlist + " 項（清單照片 " + (ps.checklistPhotos || 0) +
             " 張；目前 " + checklistItemCount() + " 項）</li>" +
@@ -9175,6 +9288,7 @@
                 (sd.wishlist[k] || []).forEach(function (w) { texts.push(w && w.text); });
               });
               (sd.myPhotos || []).forEach(function (p) { texts.push(p && p.caption); });
+              (sd.customStops || []).forEach(function (cs) { if (cs) { texts.push(cs.title); texts.push(cs.notes); } });
               var labels = sensitiveLabelsIn(texts);
               return labels.length
                 ? '<br><strong>⚠ 備份內容含疑似敏感資料（' + esc(labels.join("、")) +
@@ -10062,6 +10176,7 @@
             var durEl = document.getElementById("sf-dur");
             var afEl = document.getElementById("sf-after");
             var tmEl = document.getElementById("sf-time");
+            var coEl = document.getElementById("sf-coord");
             var mcEl = document.getElementById("sf-mapcode");
             var telEl = document.getElementById("sf-tel");
             var navEl = document.getElementById("sf-nav");
@@ -10071,14 +10186,33 @@
             if (durEl) ui.stopForm.durationMin = durEl.value;
             if (afEl) ui.stopForm.afterId = afEl.value;
             if (tmEl) ui.stopForm.fixedStart = tmEl.value;
+            if (coEl) ui.stopForm.coordText = coEl.value;
             if (mcEl) ui.stopForm.mapcode = mcEl.value;
             if (telEl) ui.stopForm.tel = telEl.value;
             if (navEl) ui.stopForm.navQuery = navEl.value;
             if (nEl) ui.stopForm.notes = nEl.value;
           }
-          ["sf-title", "sf-dur", "sf-time", "sf-mapcode", "sf-tel", "sf-nav", "sf-notes"].forEach(function (fid) {
+          function updateCoordHintDom() {
+            var hintEl = document.getElementById("sf-coord-hint");
+            if (!hintEl || !ui.stopForm) return;
+            var p = parseCoordInput(ui.stopForm.coordText);
+            if (p.empty) {
+              hintEl.textContent = "填座標後即可在地圖頁顯示編號標記、計算直線距離並參與車程估算（Google Maps 長按地點即可複製座標）";
+              hintEl.style.color = "var(--dim)";
+            } else if (p.error) {
+              hintEl.textContent = "⚠ " + p.error;
+              hintEl.style.color = "var(--warn-text)";
+            } else {
+              hintEl.textContent = "✓ 已解析座標：" + p.lat + ", " + p.lng + "（將顯示於地圖頁並參與車程估算）";
+              hintEl.style.color = "var(--accent)";
+            }
+          }
+          ["sf-title", "sf-dur", "sf-time", "sf-coord", "sf-mapcode", "sf-tel", "sf-nav", "sf-notes"].forEach(function (fid) {
             var el = document.getElementById(fid);
-            if (el) el.addEventListener("input", syncStopFormFields);
+            if (el) el.addEventListener("input", function () {
+              syncStopFormFields();
+              if (fid === "sf-coord") updateCoordHintDom();
+            });
           });
           var sfDayEl = document.getElementById("sf-day");
           if (sfDayEl) sfDayEl.addEventListener("change", function () {
