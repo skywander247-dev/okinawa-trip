@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.18";
+      var APP_VERSION = "v2.19";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).

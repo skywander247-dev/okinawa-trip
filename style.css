@@ -705,17 +705,26 @@
         box-shadow: 2px 2.5px 0 var(--shadow); white-space: nowrap;
       }
       .myphotos-cap-toggle:active { transform: translate(1.5px, 1.5px); box-shadow: 0.5px 1px 0 var(--shadow); }
-      .myphotos-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.5rem; align-items: center; }
+      .myphotos-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.6rem;
+        margin-top: 0.55rem;
+        align-items: stretch;
+      }
       .btn.myphotos-btn {
-        font-size: 0.84rem;
-        padding: 0.25rem 0.75rem;
-        min-height: 2.2rem;
+        width: 100%;
+        min-width: 0;
+        font-size: 0.85rem;
+        padding: 0.25rem 0.5rem;
+        min-height: 2.15rem;
         border-width: 3px;
         box-shadow: 3px 3.5px 0 var(--shadow);
         display: inline-flex;
         align-items: center;
         justify-content: center;
         line-height: 1.2;
+        white-space: nowrap;
       }
       .myphotos-cap-field { margin-top: 0.55rem; }
       .myphotos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.55rem; }

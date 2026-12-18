@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.18 (Always-visible compact photo upload buttons & collapsible caption) — Root Service Worker
-var CACHE = "okinawa-github-v2.18";
+// Okinawa Trip Assistant v2.19 (Plan B: two-row full-width 50/50 equal-split photo upload buttons) — Root Service Worker
+var CACHE = "okinawa-github-v2.19";
 var CORE = [
   "./",
   "./index.html",
