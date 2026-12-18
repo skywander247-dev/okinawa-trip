@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.19";
+      var APP_VERSION = "v2.20";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -2811,10 +2811,25 @@
           renderKeepScroll();
         });
       }
+      function renderAnchorMyPhotos(stopId) {
+        var sel = '[data-myphotos-box="' + stopId + '"]';
+        var prevBox = stopId ? app.querySelector(sel) : null;
+        var prevTop = prevBox ? prevBox.getBoundingClientRect().top : null;
+        var y = window.scrollY;
+        render();
+        var box = stopId ? app.querySelector(sel) : null;
+        if (!box) { window.scrollTo(0, y); return; }
+        // Keep exact visual position if 「我的照片」 is already clearly visible;
+        // otherwise pull viewport cleanly back to it (64px clears iPhone status bar).
+        var desiredTop = (prevTop != null && prevTop >= 56 && prevTop <= window.innerHeight * 0.65)
+          ? prevTop : 64;
+        var nextY = Math.max(0, Math.round(box.getBoundingClientRect().top + window.scrollY - desiredTop));
+        window.scrollTo(0, nextY);
+      }
       function deleteMyPhoto(stopId, id) {
         if (ui.simEnabled) {
           ui.myPhotoMsg[stopId] = "模擬模式中不能刪除照片；請先結束模擬（上方橫幅或「管理」分頁）。";
-          renderKeepScroll();
+          renderAnchorMyPhotos(stopId);
           return;
         }
         var target = (store.myPhotos || []).filter(function (p) { return p.id === id; })[0];
@@ -2825,14 +2840,14 @@
         ui.myPhotoConfirmDelete = null;
         if (ui.myPhotoExpanded === id) ui.myPhotoExpanded = null;
         ui.myPhotoMsg[stopId] = "已刪除這張照片。";
-        renderKeepScroll();
+        renderAnchorMyPhotos(stopId);
       }
       function renderMyPhotos(s) {
         var photos = myPhotosOf(s.id);
         var capKey = "myphoto-cap-" + s.id;
         var capText = ui.myPhotoCaptions[s.id] || "";
         var capOpen = !!(ui.helpOpen[capKey] || capText.trim());
-        var html = '<div class="myphotos" aria-label="我的照片">';
+        var html = '<div class="myphotos" data-myphotos-box="' + esc(s.id) + '" aria-label="我的照片">';
         html += '<div class="myphotos-bar">' +
           '<div class="myphotos-head"><h3>我的照片</h3>' +
           '<span class="badge-fixed myphotos-count' + (photos.length ? "" : " is-zero") + '">' +
@@ -2898,7 +2913,8 @@
                 '<button type="button" class="btn" data-myphoto-delete-cancel="1">取消</button></div>';
             } else {
               html += '<div class="btnrow"><button type="button" class="btn danger" ' +
-                'data-myphoto-delete-ask="' + esc(expanded.id) + '">刪除這張照片</button></div>';
+                'data-myphoto-delete-ask="' + esc(expanded.id) + '">刪除這張照片</button>' +
+                '<button type="button" class="btn" data-myphoto-close="' + esc(s.id) + '">收起預覽</button></div>';
             }
             html += "</div>";
           }
@@ -9665,15 +9681,31 @@
         app.querySelectorAll("[data-myphoto-expand]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var id = btn.getAttribute("data-myphoto-expand");
-            ui.myPhotoExpanded = ui.myPhotoExpanded === id ? null : id;
+            var sid = btn.getAttribute("data-stop-id");
+            var closing = ui.myPhotoExpanded === id;
+            ui.myPhotoExpanded = closing ? null : id;
             ui.myPhotoConfirmDelete = null;
-            renderKeepScroll();
+            if (closing) renderAnchorMyPhotos(sid);
+            else renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-myphoto-close]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var sid = btn.getAttribute("data-myphoto-close");
+            ui.myPhotoExpanded = null;
+            ui.myPhotoConfirmDelete = null;
+            renderAnchorMyPhotos(sid);
           });
         });
         app.querySelectorAll("[data-myphoto-delete-ask]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            ui.myPhotoConfirmDelete = btn.getAttribute("data-myphoto-delete-ask");
+            var id = btn.getAttribute("data-myphoto-delete-ask");
+            ui.myPhotoConfirmDelete = id;
             renderKeepScroll();
+            var confirmBtn = app.querySelector('[data-myphoto-delete="' + id + '"]');
+            if (confirmBtn && confirmBtn.scrollIntoView) {
+              try { confirmBtn.scrollIntoView({ block: "nearest" }); } catch (e) {}
+            }
           });
         });
         app.querySelectorAll("[data-myphoto-delete-cancel]").forEach(function (btn) {
