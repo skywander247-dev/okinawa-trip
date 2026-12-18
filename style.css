@@ -968,6 +968,100 @@
         cursor: default;
         box-shadow: none;
       }
+      /* v2.22: Phase 2 — Planning toolbar, Stay-duration adjuster, Pocket & Add Custom Stop */
+      .plan-tools {
+        margin-top: 0.85rem;
+      }
+      .plan-toolbar {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.55rem;
+      }
+      .btn.plan-tool-btn {
+        width: 100%;
+        min-height: 2.55rem;
+        padding: 0.35rem 0.6rem;
+        font-size: 0.88rem;
+        border-width: 3px;
+        box-shadow: 3.5px 4px 0 var(--shadow);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        white-space: nowrap;
+      }
+      .btn.plan-tool-btn.active {
+        background: var(--c-orange);
+        color: #17171c;
+      }
+      .pocket-badge {
+        font-size: 0.72rem;
+        padding: 0.04rem 0.5rem;
+        border-width: 2px;
+        box-shadow: none;
+        transform: none;
+      }
+      .pocket-badge.is-zero {
+        background: var(--surface);
+        color: var(--dim);
+      }
+      .add-stop-panel, .pocket-panel {
+        margin-top: 0.75rem;
+        background: color-mix(in srgb, var(--c-sky) 10%, var(--surface));
+      }
+      .pocket-panel {
+        background: color-mix(in srgb, var(--c-yellow) 13%, var(--surface));
+      }
+      .move-dur-row {
+        margin-top: 0.65rem;
+        padding-top: 0.55rem;
+        border-top: 2px dashed var(--border);
+      }
+      .move-dur-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-top: 0.35rem;
+      }
+      .visit-mini.dur-on {
+        background: var(--c-yellow);
+        color: #17171c;
+      }
+      .badge-custom {
+        background: var(--c-sky);
+        color: #0d2f42;
+      }
+      ul.pocket-list {
+        list-style: none;
+        margin: 0.65rem 0 0;
+        padding: 0;
+      }
+      li.pocket-item {
+        border: 2.5px solid var(--ink);
+        border-radius: var(--r-box);
+        background: var(--surface);
+        padding: 0.65rem 0.75rem;
+        box-shadow: 3px 3.5px 0 var(--shadow);
+      }
+      li.pocket-item + li.pocket-item {
+        margin-top: 0.6rem;
+      }
+      .pocket-item-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+      }
+      .pocket-days, .pocket-ops {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-top: 0.5rem;
+      }
+      .pocket-ops {
+        padding-top: 0.45rem;
+        border-top: 2px dashed var(--border);
+      }
       .stop-move-bar {
         flex-basis: 100%;
         display: flex;

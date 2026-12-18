@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.21.1 (Hotfix: same-day elapsed stop lock, >=now insertion & moveFloor, preserve sim records on time jump) — Root Service Worker
-var CACHE = "okinawa-github-v2.21.1";
+// Okinawa Trip Assistant v2.22 (Phase 2: custom stops with flight boundaries, stay-duration overrides & backlog pocket) — Root Service Worker
+var CACHE = "okinawa-github-v2.22";
 var CORE = [
   "./",
   "./index.html",
