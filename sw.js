@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.20 (Anchor viewport to 「我的照片」 on delete/collapse to prevent downward drift) — Root Service Worker
-var CACHE = "okinawa-github-v2.20";
+// Okinawa Trip Assistant v2.21 (Phase 1: bidirectional rescheduling, pre-trip planning, past-day lock, flight boundaries & dynamic reorder timeline) — Root Service Worker
+var CACHE = "okinawa-github-v2.21";
 var CORE = [
   "./",
   "./index.html",
