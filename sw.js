@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.23 (Custom stop Google Maps coordinates, map plotting & backup/restore summary sync) — Root Service Worker
-var CACHE = "okinawa-github-v2.23";
+// Okinawa Trip Assistant v2.23.1 (Fix map zoom/pan view loss & simulation wishlist read-only lock) — Root Service Worker
+var CACHE = "okinawa-github-v2.23.1";
 var CORE = [
   "./",
   "./index.html",

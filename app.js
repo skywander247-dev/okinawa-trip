@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.23";
+      var APP_VERSION = "v2.23.1";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -8152,7 +8152,14 @@
       function renderWishPanel(s) {
         var items = wishItems(s.id);
         var prog = wishProgress(s.id);
-        var html = '<section class="wish-panel" aria-label="我的清單：' + esc(s.title) + '">';
+        var simLock = !!ui.simEnabled;
+        var simDis = simLock ? " disabled" : "";
+        var html = '<section class="wish-panel' + (simLock ? " is-sim" : "") + '" aria-label="我的清單：' + esc(s.title) + '">';
+        if (simLock) {
+          html += '<div class="wish-sim-banner" role="status">' +
+            '<span>模擬演練中：我的清單目前為唯讀，所有新增、勾選與編輯已停用（照片仍可點開放大）。</span>' +
+            '<button type="button" class="visit-mini" data-sim-exit="1">結束模擬</button></div>';
+        }
         html += helpDetails("wish-storage",
           "我的清單說明" + (prog.total ? "（已完成 " + prog.done + "/" + prog.total + "）" : ""),
           '<p>在這一站想做、想吃、想買・收集或特別想記的事；可只放照片，點照片放大。請勿輸入訂位代號等敏感資料。</p>' +
@@ -8190,7 +8197,7 @@
                   '<button type="button" class="wish-mini" data-wish-cancel="1">取消</button></span>';
               } else {
                 html += '<label><input type="checkbox" data-wish-check="' + esc(w.id) + '"' +
-                  (w.done ? " checked" : "") + ' aria-label="標記完成：' + esc(label) + '">' +
+                  (w.done ? " checked" : "") + simDis + ' aria-label="標記完成：' + esc(label) + '">' +
                   '<span' + (w.done ? ' class="done-text"' : "") + ">" + esc(label) +
                   (pids.length > 1 ? ' <span class="wish-photo-count">' + pids.length + ' 張照片</span>' : "") +
                   "</span></label>";
@@ -8214,7 +8221,7 @@
                   }
                   if (!editing) {
                     html += '<button type="button" class="wish-draft-x" data-wish-photo-remove-one="' + w.id +
-                      '" data-photo-id="' + esc(pid) + '" aria-label="移除這張照片：' + esc(label) + '">✕</button>';
+                      '" data-photo-id="' + esc(pid) + '"' + simDis + ' aria-label="移除這張照片：' + esc(label) + '">✕</button>';
                   }
                   html += "</div>";
                 });
@@ -8230,16 +8237,16 @@
               // 3. 單一精簡操作列（整個項目共用一組按鈕）
               if (!editing) {
                 html += '<span class="wish-actions">' +
-                  (ui.simEnabled
-                    ? '<button type="button" class="wish-mini wish-photo-btn" data-wish-simblock="1" aria-label="加照片到此項目：' + esc(label) + '">+ 加照片</button>'
+                  (simLock
+                    ? '<button type="button" class="wish-mini wish-photo-btn" disabled aria-label="模擬中已停用加照片">+ 加照片</button>'
                     : '<span class="wish-mini wish-photo-btn file-btn' + (ui.wishPhotoBusy ? " disabled" : "") + '">+ 加照片' +
                       '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
                       'data-wish-item-file="' + w.id + '" data-stop-id="' + esc(s.id) + '" aria-label="加照片到此項目：' + esc(label) + '"' +
                       (ui.wishPhotoBusy ? " disabled" : "") + "></span>") +
-                  '<button type="button" class="wish-mini" data-wish-edit="' + w.id +
-                  '" aria-label="編輯：' + esc(label) + '">編輯</button>' +
-                  '<button type="button" class="wish-mini danger" data-wish-del="' + w.id +
-                  '" aria-label="刪除整個項目：' + esc(label) + '">刪除</button></span>';
+                  '<button type="button" class="wish-mini" data-wish-edit="' + w.id + '"' + simDis +
+                  ' aria-label="編輯：' + esc(label) + '">編輯</button>' +
+                  '<button type="button" class="wish-mini danger" data-wish-del="' + w.id + '"' + simDis +
+                  ' aria-label="刪除整個項目：' + esc(label) + '">刪除</button></span>';
               }
               html += "</li>";
             });
@@ -8255,31 +8262,31 @@
               html += '<div class="wish-draft-item">' +
                 '<img src="' + esc(photoThumbUrl(d.photo)) + '" alt="已選的清單照片預覽 ' + (di + 1) + '">' +
                 '<button type="button" class="wish-draft-x" data-wish-draft-remove-one="' + cat.key +
-                '" data-draft-idx="' + di + '" aria-label="移除第 ' + (di + 1) + ' 張已選照片">✕</button></div>';
+                '" data-draft-idx="' + di + '"' + simDis + ' aria-label="移除第 ' + (di + 1) + ' 張已選照片">✕</button></div>';
             });
             html += '</div><span class="wish-actions">' +
-              (ui.simEnabled
-                ? '<button type="button" class="wish-mini wish-photo-btn" data-wish-simblock="1" aria-label="繼續加選照片：' + esc(cat.label) + '">+ 再加照片</button>'
+              (simLock
+                ? '<button type="button" class="wish-mini wish-photo-btn" disabled aria-label="模擬中已停用加照片">+ 再加照片</button>'
                 : '<span class="wish-mini wish-photo-btn file-btn' + (ui.wishPhotoBusy ? " disabled" : "") + '">+ 再加照片' +
                   '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
                   'data-wish-draft-file="' + cat.key + '" data-stop-id="' + esc(s.id) + '" aria-label="繼續加選照片：' + esc(cat.label) + '"' +
                   (ui.wishPhotoBusy ? " disabled" : "") + "></span>") +
-              '<button type="button" class="wish-mini danger" data-wish-draft-remove="' + cat.key +
-              '" aria-label="移除全部已選照片：' + esc(cat.label) + '">' +
+              '<button type="button" class="wish-mini danger" data-wish-draft-remove="' + cat.key + '"' + simDis +
+              ' aria-label="移除全部已選照片：' + esc(cat.label) + '">' +
               (drafts.length > 1 ? '全部移除' : '移除') + '</button></span></div>';
           }
-          html += '<div class="wish-add"><input class="input" data-wish-input="' + cat.key +
-            '" maxlength="200" placeholder="' + esc(cat.hint) + '" aria-label="新增' + esc(cat.label) +
+          html += '<div class="wish-add"><input class="input" data-wish-input="' + cat.key + '"' + simDis +
+            ' maxlength="200" placeholder="' + esc(simLock ? "模擬中唯讀，結束模擬後可輸入" : cat.hint) + '" aria-label="新增' + esc(cat.label) +
             '項目：' + esc(s.title) + '" value="' + esc(ui.wishInputs[wishKey(s.id, cat.key)] || "") + '">' +
             (drafts.length ? "" :
-              (ui.simEnabled
-                ? '<button type="button" class="btn wish-photo-btn" data-wish-simblock="1" aria-label="為' + esc(cat.label) + '項目加照片">加照片</button>'
+              (simLock
+                ? '<button type="button" class="btn wish-photo-btn" disabled aria-label="模擬中已停用加照片">加照片</button>'
                 : '<span class="btn wish-photo-btn file-btn' + (ui.wishPhotoBusy ? " disabled" : "") + '">加照片' +
                   '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
                   'data-wish-draft-file="' + cat.key + '" data-stop-id="' + esc(s.id) + '" aria-label="為' + esc(cat.label) + '項目加照片"' +
                   (ui.wishPhotoBusy ? " disabled" : "") + "></span>")) +
-            '<button type="button" class="btn primary" data-wish-add="' + cat.key +
-            '" aria-label="新增' + esc(cat.label) + '項目">' +
+            '<button type="button" class="btn primary" data-wish-add="' + cat.key + '"' + simDis +
+            ' aria-label="新增' + esc(cat.label) + '項目">' +
             (drafts.length > 1 ? ('新增 (' + drafts.length + '張)') : '新增') + '</button></div>';
           html += "</div>";
         });
@@ -8664,7 +8671,7 @@
             : "◎ 我的位置";
         }
         var fitBtn = document.getElementById("map-fit-btn");
-        if (fitBtn) fitBtn.hidden = !ui.mapLocActive;
+        if (fitBtn) fitBtn.hidden = !(ui.mapLocActive || ui.mapSelectedId != null);
         var errEl = document.getElementById("map-loc-err");
         if (errEl) {
           if (ui.mapLocErr) {
@@ -8869,6 +8876,8 @@
           var li = row.closest("li");
           if (li) li.classList.toggle("map-selected", row.getAttribute("data-map-row") === String(stopId));
         });
+        var fitBtn = document.getElementById("map-fit-btn");
+        if (fitBtn) fitBtn.hidden = !(ui.mapLocActive || stopId != null);
         if (!detail) return;
         if (stopId == null) {
           detail.hidden = true;
@@ -8905,7 +8914,7 @@
             '<button type="button" class="' + locBtnCls + '" id="map-loc-btn" aria-pressed="' + (!!ui.mapLocActive) +
             '" aria-label="' + (ui.mapLocActive ? "關閉顯示我的目前位置" : "在地圖上顯示我的目前位置") + '">' + locBtnTxt + "</button>" +
             '<button type="button" class="map-fit-btn" id="map-fit-btn" aria-label="縮放回本日全部行程點"' +
-            (ui.mapLocActive ? "" : " hidden") + ">回行程</button>" +
+            ((ui.mapLocActive || selected) ? "" : " hidden") + ">回行程</button>" +
             '<p class="map-loc-err" id="map-loc-err" role="alert"' +
             (ui.mapLocErr ? "" : " hidden") + ">" + (ui.mapLocErr ? esc(ui.mapLocErr) + "（點此關閉）" : "") + "</p>" +
             "</div></div>" +
@@ -9896,11 +9905,14 @@
         app.querySelectorAll("[data-map-row]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var stopId = btn.getAttribute("data-map-row");
+            selectMapStop(stopId, { scrollToMap: true });
             var plotted = plottedOf(dayMapStops);
             for (var i = 0; i < plotted.length; i++) {
-              if (plotted[i].stop.id === stopId && dayMapHandle) dayMapHandle.selectPlace(i);
+              if (plotted[i].stop.id === stopId && dayMapHandle) {
+                dayMapHandle.selectPlace(i);
+                break;
+              }
             }
-            selectMapStop(stopId, { scrollToMap: true });
           });
         });
         var mapLocBtn = document.getElementById("map-loc-btn");
@@ -9928,7 +9940,10 @@
             var stepBtn = ev.target.closest("[data-map-step]");
             var nearbyBtn = ev.target.closest("[data-map-nearby]");
             if (closeBtn) {
-              if (dayMapHandle) dayMapHandle.selectPlace(null);
+              if (dayMapHandle) {
+                dayMapHandle.selectPlace(null);
+                if (dayMapHandle.fitAll) dayMapHandle.fitAll(true);
+              }
               selectMapStop(null);
             } else if (copyBtn) {
               var code = copyBtn.getAttribute("data-map-copy");
@@ -10582,11 +10597,17 @@
           var catKey = input.getAttribute("data-wish-input");
           var panelStopId = ui.openListId;
           input.addEventListener("input", function () {
+            if (ui.simEnabled) return;
             ui.wishInputs[wishKey(panelStopId, catKey)] = input.value;
             saveDrafts();
           });
           input.addEventListener("keydown", function (e) {
-            if (e.key === "Enter") { e.preventDefault(); ui.wishInputs[wishKey(panelStopId, catKey)] = input.value; addWish(catKey); }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (ui.simEnabled) return;
+              ui.wishInputs[wishKey(panelStopId, catKey)] = input.value;
+              addWish(catKey);
+            }
           });
         });
         app.querySelectorAll("[data-wish-add]").forEach(function (btn) {
@@ -11109,6 +11130,9 @@
             ui.helpOpen["sim-section"] = true;
             ui.simStartedAtReal = Date.now();
             ui.pendingEarlyVisit = null;
+            ui.editingWish = null;
+            ui.wishError = null;
+            ui.wishNotice = null;
             ui.openDelayId = null;
             ui.openMoveId = null;
             var simDay = effectiveTodayStr();
@@ -11146,6 +11170,9 @@
             ui.simCustomStops = JSON.parse(JSON.stringify(store.customStops || []));
             ui.simPocket = (store.pocket || []).slice();
             ui.simStopDurations = JSON.parse(JSON.stringify(store.stopDurations || {}));
+            ui.editingWish = null;
+            ui.wishError = null;
+            ui.wishNotice = null;
             ui.planNotice = null;
             ui.geoNotice = null;
             var simDay = effectiveTodayStr();

@@ -651,6 +651,31 @@
       .wish-add .btn { flex-shrink: 0; }
       .wish-edit { display: flex; gap: 0.55rem; flex: 1; min-width: 0; }
       .wish-edit .input { flex: 1; min-width: 0; margin-top: 0; }
+      .wish-sim-banner {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        gap: 0.45rem 0.65rem;
+        margin: 0 0 0.65rem; padding: 0.55rem 0.75rem;
+        border: 3px dashed var(--ink); border-radius: var(--r-box);
+        background: var(--c-yellow); color: #17171c;
+        font-size: 0.85rem; font-weight: 800; line-height: 1.5;
+      }
+      .wish-sim-banner .visit-mini { background: var(--surface); color: var(--text); }
+      .wish-panel.is-sim ul.wish-items input[type="checkbox"]:disabled {
+        opacity: 0.45; cursor: not-allowed; box-shadow: none;
+      }
+      .wish-panel.is-sim ul.wish-items label {
+        cursor: not-allowed;
+      }
+      .wish-mini:disabled, .wish-draft-x:disabled {
+        opacity: 0.42; cursor: not-allowed; box-shadow: none;
+      }
+      .wish-add .input:disabled {
+        opacity: 0.6;
+        background: color-mix(in srgb, var(--border) 45%, var(--surface));
+        color: var(--dim);
+        cursor: not-allowed;
+        box-shadow: none;
+      }
 
       /* ---- 延誤捲輪 ---- */
       .delay-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 1rem; }

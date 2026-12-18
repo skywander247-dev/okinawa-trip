@@ -1,8 +1,13 @@
-// Okinawa Trip Assistant v2.7 — OpenStreetMap Interactive Map Adapter (Leaflet)
+// Okinawa Trip Assistant v2.23.1 — OpenStreetMap Interactive Map Adapter (Leaflet)
 // Replaces Meta/fbcdn HatchMaps with standard open-source Leaflet + OSM tiles,
 // so GitHub Pages deployments never hit Referer/CORS blocks and stay lightweight.
 (function (global) {
   "use strict";
+
+  var OKINAWA_BOUNDS = [[23.8, 122.2], [29.0, 132.2]];
+  var MIN_ZOOM = 8;
+  var MAX_ZOOM = 18;
+  var SELECT_MIN_ZOOM = 14;
 
   function escHtml(s) {
     return String(s == null ? "" : s)
@@ -18,12 +23,18 @@
     var L = global.L;
     var places = opts.places || [];
     var selectedIdx = null;
+    var destroyed = false;
     var map;
     try {
       map = L.map(container, {
         zoomControl: true,
         attributionControl: true,
-        tap: false
+        tap: false,
+        scrollWheelZoom: false,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        maxBounds: OKINAWA_BOUNDS,
+        maxBoundsViscosity: 0.75
       });
     } catch (e) {
       if (onUnavailable) onUnavailable();
@@ -33,7 +44,8 @@
     var tileErrors = 0;
     var tileLoaded = false;
     var tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 18,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
       attribution: "&copy; OpenStreetMap contributors"
     });
     tiles.on("tileload", function () { tileLoaded = true; });
@@ -88,13 +100,20 @@
     });
 
     function fitTripBounds(animate) {
+      if (destroyed) return;
       try {
+        map.invalidateSize(false);
+        var sz = map.getSize();
+        if (!sz || sz.x < 32 || sz.y < 32) {
+          map.setView(coords.length ? coords[0] : [26.45, 127.85], 10, { animate: false });
+          return;
+        }
         if (coords.length === 1) {
-          map.setView(coords[0], 14, { animate: !!animate });
+          map.setView(coords[0], SELECT_MIN_ZOOM, { animate: !!animate });
         } else if (coords.length > 1) {
           map.fitBounds(L.latLngBounds(coords), {
             padding: [36, 36],
-            maxZoom: 14,
+            maxZoom: SELECT_MIN_ZOOM,
             animate: !!animate
           });
         } else {
@@ -120,25 +139,39 @@
       if (userCircle) { try { map.removeLayer(userCircle); } catch (e) {} userCircle = null; }
     }
 
-    // Ensure proper sizing after flex/tab paint on iOS Safari
-    setTimeout(function () { try { map.invalidateSize(); } catch (e) {} }, 120);
+    // Ensure proper sizing after flex/tab paint on iOS Safari without disturbing active selection
+    var initTimer = setTimeout(function () {
+      if (destroyed) return;
+      try {
+        map.invalidateSize(false);
+        if (selectedIdx == null && !userMarker) fitTripBounds(false);
+      } catch (e) {}
+    }, 120);
 
     var handle = {
       selectPlace: function (index) {
+        if (destroyed) return;
         if (selectedIdx != null && markers[selectedIdx]) {
           markers[selectedIdx].setIcon(makeIcon(places[selectedIdx], selectedIdx, false));
           markers[selectedIdx].setZIndexOffset(selectedIdx * 10);
         }
         selectedIdx = (index != null && markers[index]) ? index : null;
         if (selectedIdx != null) {
-          markers[selectedIdx].setIcon(makeIcon(places[selectedIdx], selectedIdx, true));
+          var p = places[selectedIdx];
+          markers[selectedIdx].setIcon(makeIcon(p, selectedIdx, true));
           markers[selectedIdx].setZIndexOffset(1000);
           try {
-            map.panTo([places[selectedIdx].lat, places[selectedIdx].lng], { animate: true });
+            map.invalidateSize(false);
+            var curZoom = map.getZoom();
+            var targetZoom = (typeof curZoom === "number" && isFinite(curZoom))
+              ? Math.min(16, Math.max(curZoom, SELECT_MIN_ZOOM))
+              : SELECT_MIN_ZOOM;
+            map.setView([p.lat, p.lng], targetZoom, { animate: true });
           } catch (e) {}
         }
       },
       setUserLocation: function (loc, viewOpts) {
+        if (destroyed) return;
         if (!loc || loc.lat == null || loc.lng == null) {
           clearUserLayer();
           return;
@@ -187,6 +220,8 @@
         fitTripBounds(animate !== false);
       },
       destroy: function () {
+        destroyed = true;
+        if (initTimer) { clearTimeout(initTimer); initTimer = null; }
         clearUserLayer();
         try { map.remove(); } catch (e) {}
       }
