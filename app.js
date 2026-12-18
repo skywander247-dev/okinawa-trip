@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.21";
+      var APP_VERSION = "v2.21.1";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -491,6 +491,19 @@
           });
         }
         obj.dayOrder = Object.keys(dayOrder).length ? dayOrder : {};
+        var moveFloors = {};
+        if (obj.moveFloors && typeof obj.moveFloors === "object" && !Array.isArray(obj.moveFloors)) {
+          Object.keys(obj.moveFloors).forEach(function (sid) {
+            var st = stopById(legacyStopId(sid) || sid);
+            var mf = obj.moveFloors[sid];
+            if (st && mf && typeof mf === "object" &&
+                DAYS.some(function (d) { return d.day === mf.day; }) &&
+                Number.isFinite(Number(mf.min)) && Number(mf.min) >= 0 && Number(mf.min) < 1440) {
+              moveFloors[st.id] = { day: mf.day, min: Math.round(Number(mf.min)) };
+            }
+          });
+        }
+        obj.moveFloors = moveFloors;
         if (!obj.geoTrack || typeof obj.geoTrack !== "object" || !stopById(obj.geoTrack.stopId) ||
             ["candidate", "inside", "exiting"].indexOf(obj.geoTrack.phase) < 0)
           obj.geoTrack = null;
@@ -570,7 +583,7 @@
         schemaVersion: 2, _rev: 0, _savedAt: 0,
         delays: {}, expenses: [], rate: null, manualRate: null, wishlist: {},
         geoEnabled: false, geoVisits: {}, geoTrack: null, geoPrompts: [], geoRadius: {},
-        skipped: {}, dayOrder: {}, myPhotos: []
+        skipped: {}, dayOrder: {}, moveFloors: {}, myPhotos: []
       };
       var storageOk = true;      // result of the most recent save attempt
       var saveState = { at: null, failed: false, loadedExisting: false };
@@ -609,6 +622,8 @@
         store.skipped = {};
       if (!store.dayOrder || typeof store.dayOrder !== "object" || Array.isArray(store.dayOrder))
         store.dayOrder = {};
+      if (!store.moveFloors || typeof store.moveFloors !== "object" || Array.isArray(store.moveFloors))
+        store.moveFloors = {};
       if (!Array.isArray(store.expenses)) store.expenses = [];
       if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
       store.myPhotos = store.myPhotos.filter(function (p) {
@@ -829,6 +844,7 @@
         simDelays: {},
         simSkipped: {},
         simOrder: {},
+        simMoveFloors: {},
         settleView: "money",
         planNotice: null,
         simNotice: null,
@@ -1195,6 +1211,24 @@
       function isSkeletonStop(stop) {
         return !!(stop && (stop.fixed || SKELETON_STOP_IDS[stop.id]));
       }
+      function nowJstMinOf(ms) {
+        var d = new Date((ms != null ? ms : nowMs()) + 9 * 3600000);
+        return d.getUTCHours() * 60 + d.getUTCMinutes();
+      }
+      function activeMoveFloors() {
+        return ui.simEnabled ? ui.simMoveFloors : store.moveFloors;
+      }
+      function moveFloorOf(stopId, day) {
+        var mf = activeMoveFloors()[stopId];
+        return (mf && mf.day === day) ? mf.min : null;
+      }
+      function setMoveFloor(stopId, day, min) {
+        activeMoveFloors()[stopId] = { day: day, min: Math.max(0, Math.min(1439, Math.round(min))) };
+      }
+      function clearMoveFloor(stopId) {
+        var map = activeMoveFloors();
+        if (map[stopId]) delete map[stopId];
+      }
       function tripPhase() {
         var today = effectiveTodayStr();
         var beforeTrip = today < "2027-04-12";
@@ -1211,29 +1245,48 @@
         var ed = editableDays();
         return !!(ed.length && day < ed[0]);
       }
+      // Clock-level history check: covers both past days (< today) AND already-ended
+      // stops on today (scheduled end <= nowMs(), unless currently checked in).
+      function isStopPastByClock(stop) {
+        if (!stop) return false;
+        var tp = tripPhase();
+        if (!tp.inTrip) return tp.afterTrip;
+        var curDay = stopDayOf(stop);
+        if (curDay < tp.today) return true;
+        if (curDay > tp.today) return false;
+        var v = visitOf(stop);
+        if (v && v.arrivedAt && !v.departedAt) return false;
+        var sc = schedOf(stop);
+        var endMin = (stop.endMin != null || sc.isMoved || sc.isReordered) ? sc.end : sc.start;
+        var endMs = Date.parse(curDay + "T00:00:00+09:00") + endMin * 60000;
+        return endMs <= nowMs();
+      }
       // Planning permission:
       // - Pre-trip: all flexible stops across 4/12-4/17 can be rescheduled/reordered.
-      // - In-trip: today & future flexible unvisited stops can move to any day in [today..4/17];
-      //   past days are locked as history EXCEPT explicitly skipped stops (can be rescued to [today..4/17]).
+      // - In-trip: upcoming stops on today & future days can move to [today..4/17];
+      //   past days AND already-ended stops on today are locked as history EXCEPT
+      //   explicitly skipped stops (can be rescued to later today or future days).
       // - Skeleton stops (flights, car pickup/return, check-in/checkout, fixed glass boat) stay on their date.
       function canRescheduleStop(stop) {
         if (!stop || isSkeletonStop(stop) || hasVisitRecord(stop)) return false;
         var ed = editableDays();
         if (!ed.length) return false;
-        var curDay = stopDayOf(stop);
-        if (curDay < ed[0]) return isSkipped(stop);
+        if (isStopPastByClock(stop)) return isSkipped(stop);
         return true;
       }
       function canReorderStop(stop, delta) {
         if (!stop || isHardBoundaryStop(stop) || stop.fixed || hasVisitRecord(stop) || isSkipped(stop)) return false;
         var d = stopDayOf(stop);
         if (editableDays().indexOf(d) < 0) return false;
+        if (isStopPastByClock(stop)) return false;
         var arr = dayStops(d).map(function (x) { return x.id; });
         var idx = arr.indexOf(stop.id);
         var nextIdx = idx + delta;
         if (idx < 0 || nextIdx < 0 || nextIdx >= arr.length) return false;
         var neighbor = stopById(arr[nextIdx]);
         if (!neighbor || hasVisitRecord(neighbor) || isHardBoundaryStop(neighbor)) return false;
+        // Never allow reordering a future stop earlier across an already-elapsed stop today.
+        if (isStopPastByClock(neighbor)) return false;
         // Flight hard boundaries: never cross before 4/12 arrival or after 4/17 airport/flight.
         if (d === "2027-04-12") {
           var arrIdx = arr.indexOf("d1-naha-airport-arrival");
@@ -1253,9 +1306,15 @@
         if (!stop || !canRescheduleStop(stop)) return false;
         if (ed.indexOf(targetDay) < 0) return false;
         var fromDay = stopDayOf(stop);
-        if (fromDay === targetDay) return false;
         var tp = tripPhase();
         var wasSkipped = isSkipped(stop);
+        var sameDayRescue = (fromDay === targetDay && wasSkipped && isStopPastByClock(stop));
+        if (fromDay === targetDay && !sameDayRescue) return false;
+        var now = nowMs();
+        var nowMin = nowJstMinOf(now);
+        // Capture current schedules BEFORE mutating dayOrder so smart insertion
+        // knows which stops on targetDay have already ended or are fixed/deadline.
+        var preSched = (tp.inTrip && targetDay === tp.today) ? scheduleForDay(targetDay) : null;
         var map = snapshotDayOrderIds();
         map[fromDay] = (map[fromDay] || []).filter(function (id) { return id !== stop.id; });
         var destArr = (map[targetDay] || []).filter(function (id) { return id !== stop.id; });
@@ -1279,23 +1338,46 @@
         if (minIdx > maxIdx) minIdx = maxIdx;
         var insertIdx = maxIdx;
         if (tp.inTrip && targetDay === tp.today) {
-          var lastAnchorIdx = -1;
+          // 1. Floor minIdx strictly AFTER all visited stops and all already-ended stops today.
           destStops.forEach(function (st, idx) {
-            var v = visitOf(st);
-            if (v && (v.arrivedAt || v.departedAt)) lastAnchorIdx = idx;
+            if (hasVisitRecord(st) || isStopPastByClock(st)) {
+              minIdx = Math.max(minIdx, idx + 1);
+            }
           });
-          if (lastAnchorIdx >= 0) {
-            insertIdx = lastAnchorIdx + 1;
-          } else {
-            var now = nowMs();
-            for (var i = 0; i < destStops.length; i++) {
-              if (!isSkipped(destStops[i]) && stopInstant(destStops[i]) > now) {
-                insertIdx = i;
-                break;
-              }
+          if (minIdx > maxIdx) minIdx = maxIdx;
+          // 2. Starting at minIdx, avoid colliding into an imminent fixed/deadline stop
+          //    (e.g. moving a stop into 4/14 at 14:35 skips past the 14:40/14:50 glass boat).
+          var moveDur = stop.endMin != null ? Math.max(15, stop.endMin - stop.startMin) : 45;
+          insertIdx = minIdx;
+          while (insertIdx < maxIdx) {
+            var nextActiveIdx = -1;
+            for (var ni = insertIdx; ni < maxIdx; ni++) {
+              if (!isSkipped(destStops[ni])) { nextActiveIdx = ni; break; }
+            }
+            if (nextActiveIdx < 0) break;
+            var nextActive = destStops[nextActiveIdx];
+            var isLockedAhead = nextActive.fixed || (nextActive.deadlineMin != null && !isStopMoved(nextActive));
+            if (!isLockedAhead) break;
+            var prevActive = null;
+            for (var pi = insertIdx - 1; pi >= 0; pi--) {
+              if (!isSkipped(destStops[pi])) { prevActive = destStops[pi]; break; }
+            }
+            var availStart = nowMin;
+            if (prevActive && !isStopPastByClock(prevActive)) {
+              var pSc = preSched && preSched[prevActive.id];
+              var pEnd = pSc ? pSc.chainEnd : (prevActive.endMin != null ? prevActive.endMin : prevActive.startMin);
+              availStart = Math.max(nowMin, pEnd + travelBetween(prevActive, stop).min);
+            }
+            var limit = nextActive.deadlineMin != null ? nextActive.deadlineMin : nextActive.startMin;
+            if (availStart + moveDur + travelBetween(stop, nextActive).min > limit) {
+              insertIdx = nextActiveIdx + 1;
+            } else {
+              break;
             }
           }
+          setMoveFloor(stop.id, targetDay, nowMin);
         } else {
+          clearMoveFloor(stop.id);
           // Pre-trip or future day: slot right before the evening hotel return / check-in / car return.
           for (var j = minIdx; j < destStops.length; j++) {
             if (EVENING_ANCHOR_IDS[destStops[j].id]) { insertIdx = j; break; }
@@ -1315,18 +1397,24 @@
         ui.day = targetDay;
         ui.openDelayId = null;
         ui.openMoveId = stop.id;
-        ui.planNotice = "已將「" + stop.title + "」從 " + fromDay.slice(5).replace("-", "/") +
-          (wasSkipped ? "（原略過）" : "") + " 改期到 " + targetDay.slice(5).replace("-", "/") +
-          (tp.inTrip && targetDay === tp.today ? "（今天）" : "") +
-          " 第 " + (insertIdx + 1) + " 站；可直接使用「↑／↓」微調順序。";
+        ui.planNotice = sameDayRescue
+          ? ("已將原略過的「" + stop.title + "」補排到今天稍後（第 " + (insertIdx + 1) + " 站，不早於現在 " + fmt(nowMin) + "）；可用「↑／↓」微調順序。")
+          : ("已將「" + stop.title + "」從 " + fromDay.slice(5).replace("-", "/") +
+             (wasSkipped ? "（原略過）" : "") + " 改期到 " + targetDay.slice(5).replace("-", "/") +
+             (tp.inTrip && targetDay === tp.today ? "（今天）" : "") +
+             " 第 " + (insertIdx + 1) + " 站；可直接使用「↑／↓」微調順序。");
         return true;
       }
       function restoreStopToOriginalDay(stopId) {
         var stop = stopById(stopId);
         if (!stop || !isStopMoved(stop) || hasVisitRecord(stop)) return false;
+        if (isStopPastByClock(stop) && !isSkipped(stop)) return false;
         var fromDay = stopDayOf(stop);
         var origDay = stop.day;
-        var origIsPast = isPastDay(origDay);
+        var tp = tripPhase();
+        var origEndMin = stop.endMin != null ? stop.endMin : stop.startMin;
+        var origEndMs = Date.parse(origDay + "T00:00:00+09:00") + origEndMin * 60000;
+        var origIsPast = isPastDay(origDay) || (tp.inTrip && origDay === tp.today && origEndMs <= nowMs());
         var map = snapshotDayOrderIds();
         map[fromDay] = (map[fromDay] || []).filter(function (id) { return id !== stop.id; });
         var origArr = (map[origDay] || []).filter(function (id) { return id !== stop.id; });
@@ -1337,6 +1425,7 @@
         }
         origArr.splice(insertIdx, 0, stop.id);
         map[origDay] = origArr;
+        clearMoveFloor(stop.id);
         if (origIsPast) {
           var skipMap = ui.simEnabled ? ui.simSkipped : store.skipped;
           skipMap[stop.id] = true;
@@ -1358,6 +1447,7 @@
         var stop = stopById(stopId);
         if (!stop || !canReorderStop(stop, delta)) return false;
         var d = stopDayOf(stop);
+        var tp = tripPhase();
         var map = snapshotDayOrderIds();
         var arr = (map[d] || []).slice();
         var idx = arr.indexOf(stop.id);
@@ -1365,6 +1455,9 @@
         arr.splice(idx, 1);
         arr.splice(nextIdx, 0, stop.id);
         map[d] = arr;
+        if (tp.inTrip && d === tp.today) {
+          setMoveFloor(stop.id, d, nowJstMinOf());
+        }
         commitDayOrder(map);
         return true;
       }
@@ -1460,6 +1553,9 @@
             if (origDayFirstStart == null || rs.startMin < origDayFirstStart) origDayFirstStart = rs.startMin;
           }
         }
+        var tpSched = tripPhase();
+        var isTodaySched = tpSched.inTrip && day === tpSched.today;
+        var nowMinSched = isTodaySched ? nowJstMinOf() : null;
         var maxOrigSortSeen = -1;
         stops.forEach(function (s, idx) {
           var isMovedHere = s.day !== day;
@@ -1494,19 +1590,24 @@
           } else if (actual.arrival != null) {
             start = actual.arrival;
           } else if (flowDynamic) {
+            var floorMin = moveFloorOf(s.id, day);
             if (earliest != null) {
-              start = earliest;
+              start = floorMin != null ? Math.max(earliest, floorMin) : earliest;
             } else if (origDayFirstStart != null) {
-              start = origDayFirstStart;
+              start = floorMin != null ? Math.max(origDayFirstStart, floorMin) : origDayFirstStart;
             } else {
               var nextOrig = null;
               for (var ni = idx + 1; ni < stops.length; ni++) {
                 if (stops[ni].day === day && !isSkipped(stops[ni])) { nextOrig = stops[ni]; break; }
               }
-              start = nextOrig ? Math.max(420, nextOrig.startMin - duration - travelBetween(s, nextOrig).min) : s.startMin;
+              var fbStart = nextOrig ? Math.max(420, nextOrig.startMin - duration - travelBetween(s, nextOrig).min) : s.startMin;
+              start = floorMin != null ? Math.max(fbStart, floorMin) : fbStart;
             }
           } else {
             var planned = s.startMin - skipSaving;
+            if (isTodaySched && skipSaving > 0 && s.startMin > nowMinSched) {
+              planned = Math.max(nowMinSched, planned);
+            }
             if (isAnchor && s.endMin == null) {
               var targetStart = planned + delay.offsetMin;
               start = delay.offsetMin >= 0
@@ -4316,27 +4417,35 @@
         var ed = editableDays();
         var tp = tripPhase();
         var skipped = isSkipped(s);
-        var pastRescue = isPastDay(effDay) && skipped;
+        var pastByClock = isStopPastByClock(s);
+        var pastRescue = pastByClock && skipped;
         var canUp = canReorderStop(s, -1);
         var canDown = canReorderStop(s, 1);
         var moved = isStopMoved(s);
-        var origPast = isPastDay(s.day);
+        var origEndMin = s.endMin != null ? s.endMin : s.startMin;
+        var origPast = isPastDay(s.day) || (tp.inTrip && s.day === tp.today &&
+          (Date.parse(s.day + "T00:00:00+09:00") + origEndMin * 60000) <= nowMs());
         var html = '<section class="move-panel" aria-label="改期與調整順序：' + esc(s.title) + '">';
         html += '<div class="move-panel-head"><h4>' +
-          (pastRescue ? "補排這站到今天或後續幾天" : "改期或調整順序") + '</h4>' +
+          (pastRescue ? "補排這站到今天稍後或後續幾天" : "改期或調整順序") + '</h4>' +
           '<button type="button" class="visit-mini" data-move-close="1">收起 ▴</button></div>';
         html += '<p class="small dim" style="margin:0.25rem 0 0">選擇要改排的日期' +
-          (tp.inTrip ? "（限今天 " + esc(tp.today.slice(5).replace("-", "/")) + " 至 04/17）" : "（4/12–4/17 皆可自由調整）") +
+          (tp.inTrip ? "（限今天 " + esc(tp.today.slice(5).replace("-", "/")) + " 至 04/17，不會早於現在 " + fmt(nowJstMinOf()) + "）"
+                     : "（4/12–4/17 皆可自由調整）") +
           "：</p>";
         html += '<div class="move-day-grid">';
         DAYS.forEach(function (d) {
           if (ed.indexOf(d.day) < 0) return;
-          var isCur = d.day === effDay;
           var isToday = tp.inTrip && d.day === tp.today;
+          var isCur = d.day === effDay && !(pastRescue && isToday);
+          var btnText = esc(d.label) +
+            (isCur ? "（目前）"
+             : (pastRescue && isToday && d.day === effDay) ? "（今日稍後）"
+             : isToday ? "（今天）" : "");
           html += '<button type="button" class="btn move-day-btn' +
             (isCur ? " current" : isToday ? " is-today" : "") + '" data-move-day="' + esc(d.day) +
             '" data-stop-id="' + esc(s.id) + '"' + (isCur ? " disabled" : "") + ">" +
-            esc(d.label) + (isCur ? "（目前）" : isToday ? "（今天）" : "") + "</button>";
+            btnText + "</button>";
         });
         html += "</div>";
         if (!pastRescue && !skipped) {
@@ -4368,7 +4477,8 @@
         var moved = isStopMoved(s);
         var canPlan = canRescheduleStop(s);
         var moveOpen = ui.openMoveId === s.id;
-        var pastSkipped = skipped && isPastDay(effDay);
+        var pastDaySkip = skipped && isPastDay(effDay);
+        var pastSkipped = skipped && isStopPastByClock(s);
         var html = '<div class="stop-actions">';
         var hintHtml = "";
         if (skipped) {
@@ -4411,7 +4521,7 @@
               '" aria-label="改期補排：' + esc(s.title) + '">' +
               (pastSkipped ? "補排改期" : "改期") + " " + (moveOpen ? "▴" : "▾") + "</button>";
           }
-          if (!pastSkipped || tp.beforeTrip) {
+          if (!pastDaySkip || tp.beforeTrip) {
             html += '<button type="button" class="btn stop-act-skip warn-btn" data-skip-toggle="' + esc(s.id) +
               '" aria-pressed="true" aria-label="取消略過：' + esc(s.title) + '">取消略過</button>';
           }
@@ -4428,7 +4538,7 @@
               moveLabel + " " + (moveOpen ? "▴" : "▾") + "</button>";
           }
         }
-        if (moved && !hasVisitRecord(s) && !moveOpen && !isPastDay(effDay)) {
+        if (moved && !hasVisitRecord(s) && !moveOpen && !isStopPastByClock(s)) {
           var canUpBar = canReorderStop(s, -1);
           var canDownBar = canReorderStop(s, 1);
           var origPastBar = isPastDay(s.day);
@@ -6800,7 +6910,7 @@
         var fresh = {
           schemaVersion: 2, delays: {}, expenses: [], rate: null, manualRate: null,
           wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
-          geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, myPhotos: []
+          geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, moveFloors: {}, myPhotos: []
         };
         store = Object.assign(fresh, next);
         if (!Array.isArray(store.expenses)) store.expenses = [];
@@ -6809,6 +6919,7 @@
         if (!store.geoRadius || typeof store.geoRadius !== "object") store.geoRadius = {};
         if (!store.skipped || typeof store.skipped !== "object") store.skipped = {};
         if (!store.dayOrder || typeof store.dayOrder !== "object" || Array.isArray(store.dayOrder)) store.dayOrder = {};
+        if (!store.moveFloors || typeof store.moveFloors !== "object" || Array.isArray(store.moveFloors)) store.moveFloors = {};
         if (!store.delays || typeof store.delays !== "object") store.delays = {};
         if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
         if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
@@ -6936,6 +7047,7 @@
         ui.simDelays = {};
         ui.simSkipped = {};
         ui.simOrder = {};
+        ui.simMoveFloors = {};
         ui.planNotice = null;
         ui.geoNotice = null;
         ui.geoError = null;
@@ -6966,18 +7078,19 @@
         }
         resetUndoSnapshot = JSON.parse(JSON.stringify({
           geoVisits: store.geoVisits, delays: store.delays, skipped: store.skipped,
-          dayOrder: store.dayOrder, geoTrack: store.geoTrack, geoPrompts: store.geoPrompts,
+          dayOrder: store.dayOrder, moveFloors: store.moveFloors, geoTrack: store.geoTrack, geoPrompts: store.geoPrompts,
           sim: {
             enabled: ui.simEnabled,
             atMs: ui.simEnabled ? nowMs() : ui.simAtMs,
             input: ui.simInput,
-            visits: ui.simVisits, delays: ui.simDelays, skipped: ui.simSkipped, order: ui.simOrder
+            visits: ui.simVisits, delays: ui.simDelays, skipped: ui.simSkipped, order: ui.simOrder, moveFloors: ui.simMoveFloors
           }
         }));
         store.geoVisits = {};
         store.delays = {};
         store.skipped = {};
         store.dayOrder = {};
+        store.moveFloors = {};
         store.geoTrack = null;
         store.geoPrompts = [];
         clearSimAndGeoUi();
@@ -6995,6 +7108,7 @@
         store.delays = resetUndoSnapshot.delays || {};
         store.skipped = resetUndoSnapshot.skipped || {};
         store.dayOrder = resetUndoSnapshot.dayOrder || {};
+        store.moveFloors = resetUndoSnapshot.moveFloors || {};
         store.geoTrack = resetUndoSnapshot.geoTrack || null;
         store.geoPrompts = resetUndoSnapshot.geoPrompts || [];
         var sim = resetUndoSnapshot.sim || {};
@@ -7005,6 +7119,7 @@
         ui.simDelays = sim.delays || {};
         ui.simSkipped = sim.skipped || {};
         ui.simOrder = sim.order || {};
+        ui.simMoveFloors = sim.moveFloors || {};
         ui.simStartedAtReal = ui.simEnabled ? Date.now() : null;
         if (ui.simEnabled) ui.helpOpen["sim-section"] = true;
         resetUndoSnapshot = null;
@@ -7031,7 +7146,7 @@
           rate: store.rate || null, manualRate: store.manualRate || null,
           wishlist: {}, geoEnabled: !!store.geoEnabled, geoVisits: {},
           geoTrack: null, geoPrompts: [],
-          geoRadius: store.geoRadius || {}, skipped: {}, dayOrder: {},
+          geoRadius: store.geoRadius || {}, skipped: {}, dayOrder: {}, moveFloors: {},
           myPhotos: store.myPhotos || []
         };
         clearSimAndGeoUi();
@@ -7353,7 +7468,7 @@
               "。可提早離開、不跳確認；推算會遲到時紅字警示，延誤會順延後續行程。"
             : "調整的是離開這一站的時間；後續連鎖推算，空檔與不可提早離開站會吸收延誤。";
         if (!isHardBoundaryStop(s) && !s.fixed && !hasVisitRecord(s) && !isSkipped(s) &&
-            editableDays().indexOf(stopDayOf(s)) >= 0) {
+            !isStopPastByClock(s) && editableDays().indexOf(stopDayOf(s)) >= 0) {
           var origPastD = isPastDay(s.day);
           var orderBody = '<p class="sub" style="margin-top:0">想先逛後面的點或調整順序，都在這裡調（受航班邊界保護，一鍵恢復原狀可復原）。</p>' +
             '<div class="btnrow">' +
@@ -8392,17 +8507,20 @@
           '<button type="button" class="btn" data-sim-preset="2027-04-16T09:30">4/16 09:30 首里城</button></div>';
         html += '<div class="btnrow">' +
           (ui.simEnabled
-            ? '<button type="button" class="btn primary" data-sim-start="1">套用上方時間重新演練</button>' +
-              '<button type="button" class="btn warn-btn" data-sim-exit="1">結束模擬，回到真實時間</button>' +
-              '<button type="button" class="btn" data-sim-clear="1">清除模擬記錄並重設計時</button>'
+            ? '<button type="button" class="btn primary" data-sim-jump="1">套用上方時間（保留演練記錄）</button>' +
+              '<button type="button" class="btn" data-sim-clear="1">清除模擬記錄並重設計時</button>' +
+              '<button type="button" class="btn warn-btn" data-sim-exit="1">結束模擬，回到真實時間</button>'
             : '<button type="button" class="btn primary" data-sim-start="1">啟用模擬並到「現在」頁</button>') +
           "</div>";
         if (ui.simNotice) html += '<p class="small" style="font-weight:600;margin:0.5rem 0 0" role="status">' + esc(ui.simNotice) + "</p>";
         if (ui.simEnabled) {
-          var simCount = Object.keys(ui.simVisits).length;
+          var simVisitCount = Object.keys(ui.simVisits).length;
+          var simSkipCount = Object.keys(ui.simSkipped).length;
+          var simOrderChanged = isDayOrderCustomFor(ui.simOrder);
           html += '<p class="small dim" style="margin:0.5rem 0 0">目前模擬時間 ' +
             esc(effectiveTodayStr()) + " " + jstTime(new Date(nowMs())) +
-            "，模擬抵達／離開記錄 " + simCount + " 站。</p>";
+            "｜打卡 " + simVisitCount + " 站・略過 " + simSkipCount + " 站" +
+            (simOrderChanged ? "・含改期／調序" : "") + "。</p>";
         }
         html += "</details></section>";
 
@@ -9976,8 +10094,39 @@
             ui.simInput = btn.getAttribute("data-sim-preset");
             var el = document.getElementById("sim-datetime");
             if (el) el.value = ui.simInput;
-            ui.simNotice = "已選預設模擬時間，按「啟用模擬」開始演練。";
+            ui.simNotice = ui.simEnabled
+              ? "已選預設模擬時間，按「套用上方時間（保留演練記錄）」即可推進時間並保留目前狀態。"
+              : "已選預設模擬時間，按「啟用模擬並到「現在」頁」開始演練。";
+            renderKeepScroll();
+          });
+        });
+        app.querySelectorAll("[data-sim-jump]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (!simSetFromInput()) {
+              ui.simNotice = "請先選一個假想的日本日期時間。";
+              render();
+              return;
+            }
+            ui.simEnabled = true;
+            geoStopWatch();
+            ui.helpOpen["sim-section"] = true;
+            ui.simStartedAtReal = Date.now();
+            ui.pendingEarlyVisit = null;
+            ui.openDelayId = null;
+            ui.openMoveId = null;
+            var simDay = effectiveTodayStr();
+            if (DAYS.some(function (d) { return d.day === simDay; })) ui.day = simDay;
+            var svCnt = Object.keys(ui.simVisits).length;
+            var skCnt = Object.keys(ui.simSkipped).length;
+            var hasOrd = isDayOrderCustomFor(ui.simOrder);
+            ui.simNotice = "已推進模擬時間至 " + simDay + " " + jstTime(new Date(nowMs())) +
+              "，已保留演練記錄（打卡 " + svCnt + " 站、略過 " + skCnt + " 站" +
+              (hasOrd ? "、含改期／調序" : "") + "）。";
+            ui.planNotice = "模擬時間已推進至 " + simDay.slice(5).replace("-", "/") + " " +
+              jstTime(new Date(nowMs())) + "，已保留先前的模擬略過、打卡與改期狀態。";
+            ui.tab = "plan";
             render();
+            window.scrollTo(0, 0);
           });
         });
         app.querySelectorAll("[data-sim-start]").forEach(function (btn) {
@@ -9992,10 +10141,11 @@
             ui.helpOpen["sim-section"] = true;
             ui.simStartedAtReal = Date.now();
             ui.simVisits = {};
-        ui.pendingEarlyVisit = null;
+            ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
             ui.simOrder = {};
+            ui.simMoveFloors = {};
             ui.planNotice = null;
             ui.geoNotice = null;
             var simDay = effectiveTodayStr();
@@ -10011,10 +10161,11 @@
             ui.simEnabled = false;
             ui.simStartedAtReal = null;
             ui.simVisits = {};
-        ui.pendingEarlyVisit = null;
+            ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
             ui.simOrder = {};
+            ui.simMoveFloors = {};
             ui.planNotice = null;
             ui.geoNotice = null;
             ui.moneyError = null; ui.wishError = null;
@@ -10028,10 +10179,11 @@
           btn.addEventListener("click", function () {
             ui.simStartedAtReal = Date.now(); // clock back to the chosen sim time
             ui.simVisits = {};
-        ui.pendingEarlyVisit = null;
+            ui.pendingEarlyVisit = null;
             ui.simDelays = {};
             ui.simSkipped = {};
             ui.simOrder = {};
+            ui.simMoveFloors = {};
             ui.planNotice = null;
             ui.geoNotice = null;
             ui.simNotice = "模擬記錄已清除，模擬時間已回到設定時刻，可重新演練。";
