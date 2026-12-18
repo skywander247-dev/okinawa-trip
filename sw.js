@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.16 (iOS Safari JPG photo upload resilience & accurate diagnostics) — Root Service Worker
-var CACHE = "okinawa-github-v2.16";
+// Okinawa Trip Assistant v2.17 (Direct native file inputs, picker render-guard, upload diagnostics & JPG self-test) — Root Service Worker
+var CACHE = "okinawa-github-v2.17";
 var CORE = [
   "./",
   "./index.html",
