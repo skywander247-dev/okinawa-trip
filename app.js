@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.23.1";
+      var APP_VERSION = "v2.23.2";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -276,6 +276,7 @@
         if (key == null || key === "") return null;
         if (typeof key === "string" && OLD_SHARE_STOP_IDS[key]) return OLD_SHARE_STOP_IDS[key];
         if (typeof key === "string" && STOPS.some(function (s) { return s.id === key; })) return key;
+        if (typeof key === "string" && /^cs-[A-Za-z0-9_-]{3,48}$/.test(key)) return key;
         var n = Number(key);
         if (Number.isInteger(n) && n >= 0 && n < LEGACY_STOP_IDS.length &&
             String(n) === String(key).trim()) return LEGACY_STOP_IDS[n];
@@ -354,8 +355,8 @@
           Number.isFinite(Number(raw.fixedStartMin)) && Number(raw.fixedStartMin) >= 0 && Number(raw.fixedStartMin) < 1440)
           ? Math.round(Number(raw.fixedStartMin)) : null;
         var baseStart = fixedStart != null ? fixedStart : 720;
-        var navQ = typeof raw.navQuery === "string" && raw.navQuery.trim()
-          ? raw.navQuery.trim().slice(0, 120) : (title + " 沖繩");
+        var rawNavQ = typeof raw.navQuery === "string" ? raw.navQuery.trim().slice(0, 120) : "";
+        var navQ = (rawNavQ && rawNavQ !== (title + " 沖繩")) ? rawNavQ : "";
         var lat = (raw.lat != null && raw.lat !== "" && Number.isFinite(Number(raw.lat)) &&
           Number(raw.lat) >= -90 && Number(raw.lat) <= 90) ? Math.round(Number(raw.lat) * 1000000) / 1000000 : null;
         var lng = (raw.lng != null && raw.lng !== "" && Number.isFinite(Number(raw.lng)) &&
@@ -731,13 +732,21 @@
         return '<h1 aria-label="' + esc(t) + '"><span aria-hidden="true">' + chars + "</span></h1>";
       }
       function navUrl(stop) {
-        // Prefer the parking entrance / official Japanese place name:
-        // raw centre coordinates in Okinawa often route to a pedestrian
-        // path, a back gate, or a side entrance with no parking, and
-        // hide opening hours / busyness in Google Maps.
-        var query = stop.parkNavQuery || stop.navQuery || stop.title;
-        var dest = query ? encodeURIComponent(query)
-          : (stop.lat != null && stop.lng != null ? stop.lat + "," + stop.lng : encodeURIComponent(stop.title));
+        // Original stops prefer curated Japanese place/parking names so Google Maps
+        // routes to the parking entrance and shows opening hours.
+        // Custom stops: explicit navQuery wins; otherwise use user-entered exact
+        // coordinates (prevents matching the wrong branch), else title + 沖繩.
+        var dest;
+        if (stop.custom) {
+          var customQ = (stop.navQuery && stop.navQuery !== (stop.title + " 沖繩")) ? stop.navQuery : "";
+          dest = customQ ? encodeURIComponent(customQ)
+            : (stop.lat != null && stop.lng != null ? (stop.lat + "," + stop.lng)
+               : encodeURIComponent(stop.title + " 沖繩"));
+        } else {
+          var query = stop.parkNavQuery || stop.navQuery || stop.title;
+          dest = query ? encodeURIComponent(query)
+            : (stop.lat != null && stop.lng != null ? stop.lat + "," + stop.lng : encodeURIComponent(stop.title));
+        }
         return "https://www.google.com/maps/dir/?api=1&destination=" + dest + "&travelmode=driving";
       }
       function navTargetLabel(stop) {
@@ -2595,6 +2604,9 @@
               try { db.close(); } catch (e) {}
               wishPhotoDbPromise = null;
             };
+            db.onclose = function () {
+              wishPhotoDbPromise = null;
+            };
             resolve(db);
           };
           req.onerror = function () {
@@ -2618,7 +2630,13 @@
         });
         return wishPhotoDbPromise;
       }
-      function wishPhotoIdb(mode, run) {
+      function isQuotaError(err) {
+        if (!err) return false;
+        var name = String(err.name || "");
+        var msg = String(err.message || "");
+        return name === "QuotaExceededError" || /quota/i.test(name + " " + msg);
+      }
+      function wishPhotoIdb(mode, run, retried) {
         return wishPhotoDb().then(function (db) {
           return new Promise(function (resolve, reject) {
             var tx, req;
@@ -2626,14 +2644,37 @@
               tx = db.transaction("photos", mode);
               req = run(tx.objectStore("photos"));
             } catch (e) {
-              wishPhotoDbPromise = null; // closed/stale connection: reopen next time
+              try { db.close(); } catch (e2) {}
+              wishPhotoDbPromise = null;
               reject(e);
               return;
             }
             tx.oncomplete = function () { resolve(req ? req.result : null); };
-            tx.onerror = function () { reject(tx.error || new Error("indexedDB tx failed")); };
-            tx.onabort = function () { reject(tx.error || new Error("indexedDB tx aborted")); };
+            tx.onerror = function () {
+              var err = tx.error || (req && req.error) || new Error("indexedDB tx failed");
+              if (!isQuotaError(err)) {
+                try { db.close(); } catch (e2) {}
+                wishPhotoDbPromise = null;
+              }
+              reject(err);
+            };
+            tx.onabort = function () {
+              var err = tx.error || (req && req.error) || new Error("indexedDB tx aborted");
+              if (!isQuotaError(err)) {
+                try { db.close(); } catch (e2) {}
+                wishPhotoDbPromise = null;
+              }
+              reject(err);
+            };
           });
+        }).catch(function (err) {
+          // On iOS Safari, opening the native file picker or backgrounding
+          // often invalidates the cached IDBDatabase handle; reopen fresh and retry once.
+          if (!retried && !isQuotaError(err)) {
+            wishPhotoDbPromise = null;
+            return wishPhotoIdb(mode, run, true);
+          }
+          throw err;
         });
       }
       // Write one photo as Blobs and read it back in a fresh transaction:
@@ -2645,6 +2686,7 @@
         if (!entry) return Promise.reject(new Error("photo data missing"));
         if (stopId) entry.stopId = stopId;
         if (!entry.createdAt) entry.createdAt = Date.now();
+        entry.memoryOnly = true;
         setWishPhotoCache(id, entry);
         return wishPhotoIdb("readwrite", function (store) {
           return store.put({ id: id, fullBlob: entry.fullBlob, thumbBlob: entry.thumbBlob,
@@ -2655,6 +2697,7 @@
         }).then(function (row) {
           if (!row || !row.fullBlob || row.fullBlob.size !== entry.fullBlob.size)
             throw new Error("indexedDB verify failed");
+          entry.memoryOnly = false;
           // No Cache API photo copy: it shares the quota bucket with
           // IndexedDB, so it doubles the footprint and hastens the
           // eviction it was meant to survive (2026-12-16 field test:
@@ -2958,10 +3001,11 @@
       }
       function storageStats() {
         var referenced = referencedPhotoIds();
-        var photoCount = 0, photoTotal = 0, draftCount = 0, draftTotal = 0, orphanCount = 0, orphanTotal = 0, missing = 0;
+        var photoCount = 0, photoTotal = 0, memoryOnlyCount = 0, memoryOnlyBytes = 0, draftCount = 0, draftTotal = 0, orphanCount = 0, orphanTotal = 0, missing = 0;
         Object.keys(referenced).forEach(function (pid) {
           var ph = wishPhotoCache[pid];
-          if (ph) { photoCount++; photoTotal += photoBytes(ph); }
+          if (ph && !ph.memoryOnly) { photoCount++; photoTotal += photoBytes(ph); }
+          else if (ph && ph.memoryOnly) { memoryOnlyCount++; memoryOnlyBytes += photoBytes(ph); }
           else missing++;
         });
         Object.keys(wishPhotoCache).forEach(function (pid) {
@@ -2983,6 +3027,7 @@
         } catch (e) {}
         return {
           photoCount: photoCount, photoBytes: photoTotal,
+          memoryOnlyCount: memoryOnlyCount, memoryOnlyBytes: memoryOnlyBytes,
           myPhotos: myPhotoCount(null),
           checklistPhotos: checklistPhotoCount(),
           draftCount: draftCount, draftBytes: draftTotal,
@@ -3100,6 +3145,7 @@
           " 筆 · 行程 " + formatStopCountText(STOPS.length, (store.customStops || []).length, (store.pocket || []).length) + "</li>" +
           "<li>這支手機的照片（IndexedDB 大容量區）：" + st.photoCount + " 張，約 " +
           fmtBytes(st.photoBytes) +
+          (st.memoryOnlyCount ? "；⚠ 另有 " + st.memoryOnlyCount + " 張僅在畫面暫存、尚未寫入大容量區（約 " + fmtBytes(st.memoryOnlyBytes) + "）" : "") +
           (st.draftCount ? "；暫存草稿照片 " + st.draftCount + " 張，約 " + fmtBytes(st.draftBytes) : "") +
           (st.orphanCount ? "；待回收未引用檔 " + st.orphanCount + " 張，約 " + fmtBytes(st.orphanBytes) : "") +
           "</li>" +
@@ -7575,27 +7621,50 @@
         ui.openListId = null;
         ui.openDelayId = null;
         ui.openMoveId = null;
+        ui.openVisitEditId = null;
+        ui.editingWish = null;
         ui.editingExpenseId = null;
+        ui.addStopOpen = false;
+        ui.stopForm = null;
+        ui.stopFormErr = null;
+        ui.confirmDelCustomId = null;
+        ui.mapSelectedId = null;
+        ui.planNotice = null;
+        ui.geoNotice = null;
+        ui.wishNotice = null;
+        ui.wishError = null;
+        ui.myPhotoMsg = {};
+        ui.resetNotice = null;
         ui.pendingImport = null;
         var ids = Object.keys(parsed.photos);
         var importPhotoFailed = 0;
+        var importPhotoQuotaErr = false;
+        var importPhotoErrDetail = "";
         // Delete only blobs the restored state no longer references, so
-        // kept/merged 我的照片 survive the restore.
+        // kept/merged 我的照片 survive the restore. Await deletes before writes.
         var keepIds = referencedPhotoIds();
         var doomed = Object.keys(wishPhotoCache).filter(function (pid) {
           return !keepIds[pid] && ids.indexOf(pid) < 0;
         });
-        doomed.forEach(function (pid) { wishPhotoDelete(pid); });
-        return Promise.resolve().then(function () {
+        return Promise.all(doomed.map(function (pid) { return wishPhotoDelete(pid); })).then(function () {
           var chain = Promise.resolve();
           ids.forEach(function (pid) {
             chain = chain.then(function () {
               // Restored photos go into IndexedDB as Blobs (never LS).
               return wishPhotoPut(pid, parsed.photos[pid],
-                parsed.photos[pid].stopId || null).catch(function () {
+                parsed.photos[pid].stopId || null).catch(function (err) {
                 importPhotoFailed++;
-                var entry = normalizePhoto(parsed.photos[pid]);
-                if (entry) setWishPhotoCache(pid, entry);
+                if (isQuotaError(err)) importPhotoQuotaErr = true;
+                if (!importPhotoErrDetail && err) {
+                  importPhotoErrDetail = (err.name ? err.name + ": " : "") + (err.message || String(err));
+                }
+                var cur = wishPhotoCache[pid];
+                if (cur) {
+                  cur.memoryOnly = true;
+                } else {
+                  var entry = normalizePhoto(parsed.photos[pid], parsed.photos[pid].stopId || null);
+                  if (entry) { entry.memoryOnly = true; setWishPhotoCache(pid, entry); }
+                }
               });
             });
           });
@@ -7604,6 +7673,10 @@
           wishPhotosLoaded = true;
           wishPhotoLoadOk = true;
           wishPhotoLoadState = "loaded";
+          if (importPhotoFailed) {
+            ui.lastUploadDiag = fmtDateTime(Date.now()) + " 還原寫入 IndexedDB 失敗 " +
+              importPhotoFailed + " 張（" + (importPhotoErrDetail || "未知錯誤") + "）";
+          }
           var exportedMs = parsed.summary.exportedAt
             ? Date.parse(parsed.summary.exportedAt) : NaN;
           if (isFinite(exportedMs)) {
@@ -7638,7 +7711,11 @@
               ? "⚠ 備份裡有 " + parsed.summary.missingPhotos + " 張清單照片沒有檔案，對應項目會顯示照片遺失，可按「換照片」重選。"
               : "") +
             (importPhotoFailed
-              ? "⚠ 其中 " + importPhotoFailed + " 張照片存不進大容量區（空間可能不足），目前只在畫面上，關閉後可能消失，請先在本頁上方看儲存容量。"
+              ? ("⚠ 其中 " + importPhotoFailed + " 張照片寫入大容量區失敗" +
+                 (importPhotoQuotaErr
+                   ? "（瀏覽器空間不足）"
+                   : (importPhotoErrDetail ? "（" + importPhotoErrDetail + "）" : "（瀏覽器資料庫暫時中斷）")) +
+                 "，目前僅暫存於畫面記憶體、關閉後可能消失；請重新匯入一次或展開上方「儲存診斷」確認。")
               : "");
           ui.exportMsg = null;
           clearPendingExport();
@@ -8440,7 +8517,7 @@
             '<label class="field">MapCode<input type="text" class="input" id="sf-mapcode" maxlength="40" placeholder="例如：33 002 605*00" value="' + esc(f.mapcode || "") + '"></label>' +
             '<label class="field">日本電話<input type="tel" class="input" id="sf-tel" maxlength="30" placeholder="例如：098-851-0009" value="' + esc(f.tel || "") + '"></label>' +
             '</div>' +
-            '<label class="field">Google 導航關鍵字（留空自動用名稱＋沖繩）' +
+            '<label class="field">Google 導航關鍵字（留空：有座標用座標導航，無座標用名稱＋沖繩）' +
             '<input type="text" class="input" id="sf-nav" maxlength="120" placeholder="例如：幸せのパンケーキ ウミカジテラス" value="' + esc(f.navQuery || "") + '"></label>' +
             '<label class="field">備註<textarea class="input" id="sf-notes" rows="2" maxlength="300" placeholder="例如：雨天備案、先抽號碼牌">' + esc(f.notes || "") + '</textarea></label>' +
             '</div></details>';

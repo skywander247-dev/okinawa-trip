@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.23.1 (Fix map zoom/pan view loss & simulation wishlist read-only lock) — Root Service Worker
-var CACHE = "okinawa-github-v2.23.1";
+// Okinawa Trip Assistant v2.23.2 (Self-healing IDB photo restore, custom stop coord nav & clean post-import state) — Root Service Worker
+var CACHE = "okinawa-github-v2.23.2";
 var CORE = [
   "./",
   "./index.html",
