@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.17";
+      var APP_VERSION = "v2.18";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -2829,13 +2829,41 @@
       }
       function renderMyPhotos(s) {
         var photos = myPhotosOf(s.id);
-        var mpKey = "myphotos-" + s.id;
-        var mpOpen = !!(ui.helpOpen[mpKey] || ui.myPhotoMsg[s.id] ||
-          (ui.myPhotoExpanded && photos.some(function (p) { return p.id === ui.myPhotoExpanded; })));
+        var capKey = "myphoto-cap-" + s.id;
+        var capText = ui.myPhotoCaptions[s.id] || "";
+        var capOpen = !!(ui.helpOpen[capKey] || capText.trim());
         var html = '<div class="myphotos" aria-label="我的照片">';
-        html += '<details class="help-details sun-details" data-help-key="' + esc(mpKey) + '"' +
-          (mpOpen ? " open" : "") + '><summary><span class="myphotos-head"><h3>我的照片</h3>' +
-          '<span class="badge-fixed">' + photos.length + " 張</span></span></summary>";
+        html += '<div class="myphotos-bar">' +
+          '<div class="myphotos-head"><h3>我的照片</h3>' +
+          '<span class="badge-fixed myphotos-count' + (photos.length ? "" : " is-zero") + '">' +
+          photos.length + " 張</span></div>" +
+          '<button type="button" class="myphotos-cap-toggle" data-myphoto-cap-toggle="' + esc(s.id) +
+          '" aria-expanded="' + capOpen + '">' +
+          (capOpen ? "收起說明 ▴" : "+ 加說明") + "</button></div>";
+        if (ui.simEnabled) {
+          html += '<div class="myphotos-actions">' +
+            '<button type="button" class="btn primary myphotos-btn" data-myphoto-simblock="' + esc(s.id) + '">拍照上傳</button>' +
+            '<button type="button" class="btn myphotos-btn" data-myphoto-simblock="' + esc(s.id) + '">從相簿選照片</button></div>';
+        } else {
+          html += '<div class="myphotos-actions">' +
+            '<span class="btn primary myphotos-btn file-btn' + (ui.myPhotoBusy ? " disabled" : "") + '">拍照上傳' +
+            '<input type="file" class="file-input-overlay" accept="image/*" capture="environment" ' +
+            'data-myphoto-file="camera" data-stop-id="' + esc(s.id) + '" aria-label="拍照上傳：' + esc(s.title) + '"' +
+            (ui.myPhotoBusy ? " disabled" : "") + "></span>" +
+            '<span class="btn myphotos-btn file-btn' + (ui.myPhotoBusy ? " disabled" : "") + '">從相簿選照片' +
+            '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
+            'data-myphoto-file="album" data-stop-id="' + esc(s.id) + '" aria-label="從相簿選照片：' + esc(s.title) + '"' +
+            (ui.myPhotoBusy ? " disabled" : "") + "></span></div>";
+        }
+        if (capOpen) {
+          html += '<label class="field myphotos-cap-field">照片說明（可空，套用到這批上傳）' +
+            '<input type="text" class="input" maxlength="100" data-myphoto-caption="' +
+            esc(s.id) + '" placeholder="例如：孩子在心形岩前" value="' +
+            esc(capText) + '" /></label>';
+        }
+        if (ui.myPhotoMsg[s.id])
+          html += '<p class="small" style="margin:0.45rem 0 0;font-weight:700" role="status">' +
+            esc(ui.myPhotoMsg[s.id]) + "</p>";
         if (photos.length) {
           html += '<div class="myphotos-grid">';
           photos.forEach(function (p) {
@@ -2875,29 +2903,7 @@
             html += "</div>";
           }
         }
-        html += '<label class="field" style="margin-top:0.5rem">照片說明（可空，套用到這批上傳）' +
-          '<input type="text" class="input" maxlength="100" data-myphoto-caption="' +
-          esc(s.id) + '" placeholder="例如：孩子在心形岩前" value="' +
-          esc(ui.myPhotoCaptions[s.id] || "") + '" /></label>';
-        if (ui.simEnabled) {
-          html += '<div class="btnrow">' +
-            '<button type="button" class="btn primary" data-myphoto-simblock="' + esc(s.id) + '">拍照上傳</button>' +
-            '<button type="button" class="btn" data-myphoto-simblock="' + esc(s.id) + '">從相簿選照片</button></div>';
-        } else {
-          html += '<div class="btnrow">' +
-            '<span class="btn primary file-btn' + (ui.myPhotoBusy ? " disabled" : "") + '">拍照上傳' +
-            '<input type="file" class="file-input-overlay" accept="image/*" capture="environment" ' +
-            'data-myphoto-file="camera" data-stop-id="' + esc(s.id) + '" aria-label="拍照上傳：' + esc(s.title) + '"' +
-            (ui.myPhotoBusy ? " disabled" : "") + "></span>" +
-            '<span class="btn file-btn' + (ui.myPhotoBusy ? " disabled" : "") + '">從相簿選照片' +
-            '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
-            'data-myphoto-file="album" data-stop-id="' + esc(s.id) + '" aria-label="從相簿選照片：' + esc(s.title) + '"' +
-            (ui.myPhotoBusy ? " disabled" : "") + "></span></div>";
-        }
-        if (ui.myPhotoMsg[s.id])
-          html += '<p class="small" style="margin:0.5rem 0 0;font-weight:700" role="status">' +
-            esc(ui.myPhotoMsg[s.id]) + "</p>";
-        html += "</details></div>";
+        html += "</div>";
         return html;
       }
 
@@ -9634,6 +9640,20 @@
                 ui.myPhotoMsg[sid] = "選檔處理發生例外：" + ((err && err.message) || String(err));
                 renderKeepScroll();
               }
+            }
+          });
+        });
+        app.querySelectorAll("[data-myphoto-cap-toggle]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var sid = btn.getAttribute("data-myphoto-cap-toggle");
+            var k = "myphoto-cap-" + sid;
+            var next = !ui.helpOpen[k];
+            ui.helpOpen[k] = next;
+            if (!next) ui.myPhotoCaptions[sid] = "";
+            renderKeepScroll();
+            if (next) {
+              var inp = app.querySelector('[data-myphoto-caption="' + sid + '"]');
+              if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
             }
           });
         });
