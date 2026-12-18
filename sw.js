@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.15 (Static map detail below map, nowrap badges, automatic pre-tax rate calculation) — Root Service Worker
-var CACHE = "okinawa-github-v2.15";
+// Okinawa Trip Assistant v2.16 (iOS Safari JPG photo upload resilience & accurate diagnostics) — Root Service Worker
+var CACHE = "okinawa-github-v2.16";
 var CORE = [
   "./",
   "./index.html",

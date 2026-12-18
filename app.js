@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.15";
+      var APP_VERSION = "v2.16";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -2325,6 +2325,46 @@
         html += "</section>";
         return html;
       }
+      function detectImageMagic(bytes) {
+        if (!bytes || bytes.length < 4) return { mime: "", label: "未知" };
+        if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+          return { mime: "image/jpeg", label: "JPG" };
+        if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+          return { mime: "image/png", label: "PNG" };
+        if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38)
+          return { mime: "image/gif", label: "GIF" };
+        if (bytes.length >= 12 &&
+            bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50)
+          return { mime: "image/webp", label: "WebP" };
+        if (bytes.length >= 12 &&
+            bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+          var brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+          if (/^(heic|heix|hevc|hevx|mif1|msf1)$/.test(brand))
+            return { mime: "image/heic", label: "HEIC" };
+          if (/^(avif|avis)$/.test(brand))
+            return { mime: "image/avif", label: "AVIF" };
+        }
+        return { mime: "", label: "未知" };
+      }
+      function readFileAsArrayBuffer(file) {
+        if (file && typeof file.arrayBuffer === "function") {
+          return file.arrayBuffer().catch(function () {
+            return new Promise(function (resolve, reject) {
+              var r = new FileReader();
+              r.onload = function () { resolve(r.result); };
+              r.onerror = function () { reject(r.error || new Error("檔案讀取失敗")); };
+              r.readAsArrayBuffer(file);
+            });
+          });
+        }
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { resolve(r.result); };
+          r.onerror = function () { reject(r.error || new Error("檔案讀取失敗")); };
+          r.readAsArrayBuffer(file);
+        });
+      }
       function wishPhotoDraw(source, sw, sh, maxDim, quality) {
         var scale = Math.min(1, maxDim / Math.max(sw, sh));
         var w = Math.max(1, Math.round(sw * scale));
@@ -2332,31 +2372,62 @@
         var canvas = document.createElement("canvas");
         canvas.width = w; canvas.height = h;
         var ctx = canvas.getContext("2d");
+        if (!ctx) {
+          canvas.width = 0; canvas.height = 0;
+          return Promise.reject(new Error("瀏覽器畫布記憶體不足，請重試一次。"));
+        }
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(source, 0, 0, w, h);
+        try {
+          ctx.drawImage(source, 0, 0, w, h);
+        } catch (e) {
+          canvas.width = 0; canvas.height = 0;
+          return Promise.reject(new Error("圖片繪製失敗（" + ((e && e.message) || "drawImage error") + "）"));
+        }
+        function cleanup() {
+          try { canvas.width = 0; canvas.height = 0; } catch (e) {}
+        }
+        function fallbackDataUrl(resolve, reject) {
+          try {
+            var du = canvas.toDataURL("image/jpeg", quality);
+            cleanup();
+            var b = dataUrlToBlob(du);
+            if (b && b.size > 0) resolve({ blob: b, w: w, h: h });
+            else reject(new Error("畫布轉檔為空，請重試。"));
+          } catch (e) {
+            cleanup();
+            reject(new Error("畫布轉檔失敗（" + ((e && e.message) || "toDataURL error") + "）"));
+          }
+        }
         return new Promise(function (resolve, reject) {
           if (canvas.toBlob) {
-            canvas.toBlob(function (blob) {
-              if (blob) resolve({ blob: blob, w: w, h: h });
-              else reject(new Error("照片處理失敗，請換一張再試。"));
-            }, "image/jpeg", quality);
+            try {
+              canvas.toBlob(function (blob) {
+                if (blob && blob.size > 0) {
+                  cleanup();
+                  resolve({ blob: blob, w: w, h: h });
+                } else {
+                  fallbackDataUrl(resolve, reject);
+                }
+              }, "image/jpeg", quality);
+            } catch (e) {
+              fallbackDataUrl(resolve, reject);
+            }
           } else {
-            try { resolve({ blob: dataUrlToBlob(canvas.toDataURL("image/jpeg", quality)), w: w, h: h }); }
-            catch (e) { reject(e); }
+            fallbackDataUrl(resolve, reject);
           }
         });
       }
       function processWishPhotoFile(file) {
         if (!file) return Promise.reject(new Error("沒有選到照片"));
+        if (file.size === 0)
+          return Promise.reject(new Error("檔案大小為 0（可能還在 iCloud 尚未下載完成），請先在相簿點開原圖載入後再選。"));
         if (file.size > 30 * 1024 * 1024)
           return Promise.reject(new Error("照片太大了，請選 30MB 以內的圖片。"));
         function fromSource(source, sw, sh) {
-          if (!sw || !sh) throw new Error("無法讀取這張照片");
-          // Photos are kept compact (1280px, re-drawn smaller when a
-          // detailed photo still exceeds ~650KB): first-party
-          // IndexedDB quota on GitHub Pages is large, but compact
-          // photos keep backup ZIPs small and quota pressure low.
+          if (!sw || !sh) return Promise.reject(new Error("無法取得圖片尺寸"));
+          // Draw sequentially (full first, then thumbnail) to halve peak canvas
+          // memory on iPhone Safari when processing 12MP-48MP camera JPGs.
           function fullDraw() {
             return wishPhotoDraw(source, sw, sh, 1280, 0.78).then(function (part) {
               if (part.blob.size <= 650 * 1024) return part;
@@ -2366,45 +2437,97 @@
               });
             });
           }
-          return Promise.all([
-            fullDraw(),
-            wishPhotoDraw(source, sw, sh, 320, 0.72)
-          ]).then(function (parts) {
-            return normalizePhoto({
-              fullBlob: parts[0].blob, thumbBlob: parts[1].blob,
-              w: parts[0].w, h: parts[0].h, createdAt: Date.now()
+          var fullPart = null;
+          return fullDraw().then(function (part) {
+            fullPart = part;
+            return wishPhotoDraw(source, sw, sh, 320, 0.72);
+          }).then(function (thumbPart) {
+            var entry = normalizePhoto({
+              fullBlob: fullPart.blob, thumbBlob: thumbPart.blob,
+              w: fullPart.w, h: fullPart.h, createdAt: Date.now()
             });
+            if (!entry) throw new Error("照片壓縮結果異常");
+            return entry;
           });
         }
-        function viaImage() {
+        function decodeViaImgUrl(url, revokeAfter) {
           return new Promise(function (resolve, reject) {
-            var url = URL.createObjectURL(file);
             var img = new Image();
+            var done = false;
+            function finish(err, res) {
+              if (done) return;
+              done = true;
+              if (revokeAfter) { try { URL.revokeObjectURL(url); } catch (e) {} }
+              if (err) reject(err); else resolve(res);
+            }
             img.onload = function () {
-              fromSource(img, img.naturalWidth, img.naturalHeight)
-                .then(resolve, reject)
-                .then(function () { URL.revokeObjectURL(url); });
+              var w = img.naturalWidth || img.width;
+              var h = img.naturalHeight || img.height;
+              var ready = (typeof img.decode === "function")
+                ? img.decode().catch(function () {}) : Promise.resolve();
+              ready.then(function () {
+                return fromSource(img, w, h);
+              }).then(
+                function (out) { finish(null, out); },
+                function (e) { finish(e || new Error("圖片壓縮失敗")); }
+              );
             };
-            img.onerror = function () {
-              URL.revokeObjectURL(url);
-              reject(new Error("無法讀取這張照片（HEIC 可能不支援），請改選 JPG／PNG，或先截圖再選截圖。"));
-            };
+            img.onerror = function () { finish(new Error("瀏覽器圖片解碼失敗")); };
             img.src = url;
           });
         }
-        if (window.createImageBitmap) {
-          try {
-            return createImageBitmap(file, { imageOrientation: "from-image" })
-              .then(function (bmp) {
-                return fromSource(bmp, bmp.width, bmp.height).then(function (out) {
-                  if (bmp.close) bmp.close();
-                  return out;
-                });
-              })
-              .catch(function () { return viaImage(); });
-          } catch (e) { return viaImage(); }
+        function decodeViaBitmap(blob) {
+          if (!window.createImageBitmap)
+            return Promise.reject(new Error("瀏覽器不支援 createImageBitmap"));
+          function tryBmp(withOpts) {
+            try {
+              var p = withOpts
+                ? createImageBitmap(blob, { imageOrientation: "from-image" })
+                : createImageBitmap(blob);
+              return p.then(function (bmp) {
+                return fromSource(bmp, bmp.width, bmp.height).then(
+                  function (out) { if (bmp && bmp.close) try { bmp.close(); } catch (e) {} return out; },
+                  function (err) { if (bmp && bmp.close) try { bmp.close(); } catch (e) {} throw err; }
+                );
+              });
+            } catch (e) {
+              return Promise.reject(e);
+            }
+          }
+          return tryBmp(true).catch(function () { return tryBmp(false); });
         }
-        return viaImage();
+        // Snapshot the File into an in-memory Blob with magic-byte-verified MIME
+        // first so iOS Safari cannot invalidate the File handle or choke on
+        // missing/non-standard MIME types (e.g. "" or "image/jpg").
+        return readFileAsArrayBuffer(file).then(function (buf) {
+          var bytes = new Uint8Array(buf);
+          if (!bytes.length)
+            throw new Error("檔案內容為空（可能尚未從 iCloud 下載完成），請先在相簿點開原圖後再選。");
+          var magic = detectImageMagic(bytes);
+          var rawType = (file.type || "").toLowerCase();
+          if (rawType === "image/jpg") rawType = "image/jpeg";
+          var mime = magic.mime || rawType || "image/jpeg";
+          var cleanBlob = new Blob([bytes], { type: mime });
+          var lastErr = null;
+          return decodeViaImgUrl(URL.createObjectURL(cleanBlob), true)
+            .catch(function (e1) {
+              lastErr = e1;
+              return blobToDataUrl(cleanBlob).then(function (du) {
+                return decodeViaImgUrl(du, false);
+              });
+            })
+            .catch(function (e2) {
+              lastErr = e2 || lastErr;
+              return decodeViaBitmap(cleanBlob);
+            })
+            .catch(function (e3) {
+              var errMsg = (e3 && e3.message) || (lastErr && lastErr.message) || "解碼失敗";
+              if (magic.label === "HEIC") {
+                throw new Error("檔案實際格式為 HEIC（即使副檔名寫 .jpg），此瀏覽器無法解碼；請先截圖或轉存標準 JPG／PNG。");
+              }
+              throw new Error("無法處理（格式 " + magic.label + "、" + fmtBytes(bytes.length) + "：" + errMsg + "）");
+            });
+        });
       }
       function ensureWishPhotoInput() {
         if (wishPhotoInput) return wishPhotoInput;
@@ -2417,8 +2540,7 @@
           var files = Array.prototype.slice.call(input.files || []);
           var target = wishPhotoTarget;
           wishPhotoTarget = null;
-          input.value = "";
-          if (!files.length || !target) return;
+          if (!files.length || !target) { input.value = ""; return; }
           ui.wishPhotoBusy = true;
           ui.wishError = null;
           ui.wishNotice = files.length > 1
@@ -2428,7 +2550,7 @@
           if (target.type === "draft") {
             var dKey = wishKey(target.stopId, target.cat);
             if (!Array.isArray(ui.wishDraftList[dKey])) ui.wishDraftList[dKey] = [];
-            var added = 0, persistFailed = 0, readFailed = 0;
+            var added = 0, persistFailed = 0, readFailed = 0, readErrReason = "";
             var chain = Promise.resolve();
             files.forEach(function (file, idx) {
               chain = chain.then(function () {
@@ -2443,12 +2565,14 @@
                   }).catch(function () {
                     persistFailed++;
                   });
-                }).catch(function () {
+                }).catch(function (err) {
                   readFailed++;
+                  if (!readErrReason && err && err.message) readErrReason = err.message;
                 });
               });
             });
             chain.then(function () {
+              input.value = "";
               ui.wishPhotoBusy = false;
               var totalDrafts = (ui.wishDraftList[dKey] || []).length;
               if (added && !persistFailed) {
@@ -2463,7 +2587,7 @@
                 ui.wishNotice = null;
               }
               if (readFailed) {
-                var rMsg = "有 " + readFailed + " 張照片無法讀取（HEIC 可能不支援），請改選 JPG／PNG 或先截圖再選。";
+                var rMsg = "有 " + readFailed + " 張照片無法讀取：" + (readErrReason || "請改選標準 JPG／PNG，或先截圖再選。");
                 ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg) : rMsg;
               }
               render();
@@ -2471,8 +2595,8 @@
             return;
           }
           var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
-          if (!item) { ui.wishPhotoBusy = false; render(); return; }
-          var addedIds = [], putFailed = 0, readFailed2 = 0;
+          if (!item) { input.value = ""; ui.wishPhotoBusy = false; render(); return; }
+          var addedIds = [], putFailed = 0, readFailed2 = 0, readErrReason2 = "";
           var itemChain = Promise.resolve();
           files.forEach(function (file) {
             itemChain = itemChain.then(function () {
@@ -2483,12 +2607,14 @@
                 }).catch(function () {
                   putFailed++;
                 });
-              }).catch(function () {
+              }).catch(function (err) {
                 readFailed2++;
+                if (!readErrReason2 && err && err.message) readErrReason2 = err.message;
               });
             });
           });
           itemChain.then(function () {
+            input.value = "";
             ui.wishPhotoBusy = false;
             if (addedIds.length) {
               var nextIds = wishPhotoIdsOf(item).concat(addedIds);
@@ -2507,7 +2633,7 @@
               ui.wishError = ui.wishError ? (ui.wishError + " " + pMsg) : pMsg;
             }
             if (readFailed2) {
-              var rMsg2 = "有 " + readFailed2 + " 張照片無法讀取（HEIC 可能不支援），請改選 JPG／PNG 或先截圖再選。";
+              var rMsg2 = "有 " + readFailed2 + " 張照片無法讀取：" + (readErrReason2 || "請改選標準 JPG／PNG，或先截圖再選。");
               ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg2) : rMsg2;
             }
             render();
@@ -2546,8 +2672,7 @@
             var files = Array.prototype.slice.call(myPhotoInput.files || []);
             var target = myPhotoTarget;
             myPhotoTarget = null;
-            myPhotoInput.value = "";
-            if (!files.length || !target) return;
+            if (!files.length || !target) { myPhotoInput.value = ""; return; }
             addMyPhotos(target.stopId, files);
           });
           document.body.appendChild(myPhotoInput);
@@ -2563,6 +2688,7 @@
         if (caption) {
           var hits = sensitiveLabelsIn([caption]);
           if (hits.length) {
+            if (myPhotoInput) myPhotoInput.value = "";
             ui.myPhotoMsg[stopId] = "照片說明看起來含有" + hits.join("、") +
               "，這支手機的資料任何拿到連結的人都可能看到；請改掉再上傳。";
             renderKeepScroll();
@@ -2572,7 +2698,7 @@
         ui.myPhotoBusy = true;
         ui.myPhotoMsg[stopId] = "照片處理中…";
         renderKeepScroll();
-        var added = 0, failed = 0;
+        var added = 0, failed = 0, failReason = "";
         var chain = Promise.resolve();
         files.forEach(function (file) {
           chain = chain.then(function () {
@@ -2586,16 +2712,23 @@
                   createdAt: Date.now(), photoId: photoId
                 });
                 added++;
+              }, function (err) {
+                failed++;
+                if (!failReason) failReason = "存入手機大容量區失敗（" + ((err && err.message) || "空間可能不足") + "）";
               });
-            }).catch(function () { failed++; });
+            }, function (err) {
+              failed++;
+              if (!failReason) failReason = (err && err.message) || "圖片解碼失敗";
+            });
           });
         });
         chain.then(function () {
+          if (myPhotoInput) myPhotoInput.value = "";
           ui.myPhotoBusy = false;
           var savedOk = save();
           ui.myPhotoMsg[stopId] =
             (added ? "已加入 " + added + " 張照片，存在這支手機。" : "") +
-            (failed ? "有 " + failed + " 張處理失敗（HEIC 可能不支援，請改選 JPG／PNG，或先截圖再選截圖）。" : "") +
+            (failed ? "有 " + failed + " 張處理失敗：" + (failReason || "請改選標準 JPG／PNG 或先截圖再選。") : "") +
             (!savedOk ? "文字儲存失敗，請到「管理」分頁匯出完整備份 ZIP。" : "");
           if (added) ui.myPhotoCaptions[stopId] = "";
           renderKeepScroll();
