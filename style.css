@@ -898,9 +898,75 @@
         justify-content: center;
         white-space: nowrap;
       }
+      .stop-actions .stop-act-move.active {
+        background: var(--c-orange);
+        color: #17171c;
+      }
       .stop-actions .stop-act-move:active {
         transform: translate(2px, 2px);
         box-shadow: 1px 1.5px 0 var(--shadow);
+      }
+      /* v2.21: Bidirectional reschedule & same-day reorder drawer */
+      .move-panel {
+        margin-top: 0.75rem;
+        border-radius: var(--r-box);
+        background: color-mix(in srgb, var(--c-yellow) 16%, var(--surface));
+        border: 3px dashed var(--ink);
+        padding: 0.75rem;
+      }
+      .move-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .move-panel-head h4 {
+        margin: 0;
+        font-family: var(--font-round);
+        font-size: 0.96rem;
+        font-weight: 900;
+      }
+      .move-day-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.45rem;
+        margin-top: 0.55rem;
+      }
+      @media (min-width: 480px) {
+        .move-day-grid { grid-template-columns: repeat(3, 1fr); }
+      }
+      .btn.move-day-btn {
+        width: 100%;
+        min-height: 2.3rem;
+        padding: 0.25rem 0.45rem;
+        font-size: 0.84rem;
+        border-width: 2.5px;
+        box-shadow: 2.5px 3px 0 var(--shadow);
+        white-space: nowrap;
+      }
+      .btn.move-day-btn.is-today {
+        background: var(--c-yellow);
+        color: #17171c;
+      }
+      .btn.move-day-btn.current {
+        background: var(--border);
+        color: var(--dim);
+        opacity: 0.8;
+        box-shadow: none;
+      }
+      .move-order-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        margin-top: 0.65rem;
+        padding-top: 0.55rem;
+        border-top: 2px dashed var(--border);
+      }
+      .move-order-row .visit-mini:disabled {
+        opacity: 0.45;
+        cursor: default;
+        box-shadow: none;
       }
       .stop-move-bar {
         flex-basis: 100%;
