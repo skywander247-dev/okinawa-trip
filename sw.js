@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.24 (Wishlist focused edit modal, 1000-char limit, auto-grow textarea & 3-line auto-collapse) — Root Service Worker
-var CACHE = "okinawa-github-v2.24";
+// Okinawa Trip Assistant v2.26 (Full 6-day / cross-tab multi-line text UX: wishlists, stop notes, pocket, map detail, expense notes & backup sync) — Root Service Worker
+var CACHE = "okinawa-github-v2.26";
 var CORE = [
   "./",
   "./index.html",

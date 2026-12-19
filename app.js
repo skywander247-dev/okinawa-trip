@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.24";
+      var APP_VERSION = "v2.26";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -387,7 +387,7 @@
           parkMapcode: "",
           parkNavQuery: "",
           navQuery: navQ,
-          notes: typeof raw.notes === "string" ? raw.notes.trim().slice(0, 300) : "",
+          notes: typeof raw.notes === "string" ? raw.notes.trim().slice(0, WISH_TEXT_MAX) : "",
           travelMin: null,
           bufferAfterMin: 0,
           isLodging: false,
@@ -416,6 +416,18 @@
           return (ui.simStopDurations && typeof ui.simStopDurations === "object") ? ui.simStopDurations : {};
         return (typeof store !== "undefined" && store && store.stopDurations && typeof store.stopDurations === "object")
           ? store.stopDurations : {};
+      }
+      function hasCustomStopNote(stop) {
+        return !!(stop && !stop.custom && typeof store !== "undefined" && store &&
+          store.stopNotes && Object.prototype.hasOwnProperty.call(store.stopNotes, stop.id));
+      }
+      function effectiveNotesOf(stop) {
+        if (!stop) return "";
+        if (!stop.custom && typeof store !== "undefined" && store &&
+            store.stopNotes && Object.prototype.hasOwnProperty.call(store.stopNotes, stop.id)) {
+          return String(store.stopNotes[stop.id] || "");
+        }
+        return String(stop.notes || "");
       }
       function allStops() {
         var cs = activeCustomStops();
@@ -467,6 +479,7 @@
         });
         obj.geoRadius = remapKeys(obj.geoRadius, null);
         obj.skipped = remapKeys(obj.skipped, null);
+        obj.stopNotes = remapKeys(obj.stopNotes, null);
         if (obj.geoTrack && obj.geoTrack.stopId != null) {
           var tid = legacyStopId(obj.geoTrack.stopId);
           if (tid !== obj.geoTrack.stopId) { obj.geoTrack.stopId = tid; changed = true; }
@@ -689,6 +702,16 @@
           });
         }
         obj.stopDurations = stopDurations;
+        var stopNotes = {};
+        if (obj.stopNotes && typeof obj.stopNotes === "object" && !Array.isArray(obj.stopNotes)) {
+          Object.keys(obj.stopNotes).forEach(function (sid) {
+            var st = lookupStop(sid);
+            if (st && !st.custom && typeof obj.stopNotes[sid] === "string") {
+              stopNotes[st.id] = obj.stopNotes[sid].trim().slice(0, WISH_TEXT_MAX);
+            }
+          });
+        }
+        obj.stopNotes = stopNotes;
         var moveFloors = {};
         if (obj.moveFloors && typeof obj.moveFloors === "object" && !Array.isArray(obj.moveFloors)) {
           Object.keys(obj.moveFloors).forEach(function (sid) {
@@ -789,7 +812,7 @@
         schemaVersion: 2, _rev: 0, _savedAt: 0,
         delays: {}, expenses: [], rate: null, manualRate: null, wishlist: {},
         geoEnabled: false, geoVisits: {}, geoTrack: null, geoPrompts: [], geoRadius: {},
-        skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, myPhotos: []
+        skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, stopNotes: {}, myPhotos: []
       };
       var storageOk = true;      // result of the most recent save attempt
       var saveState = { at: null, failed: false, loadedExisting: false };
@@ -834,6 +857,8 @@
       if (!Array.isArray(store.pocket)) store.pocket = [];
       if (!store.stopDurations || typeof store.stopDurations !== "object" || Array.isArray(store.stopDurations))
         store.stopDurations = {};
+      if (!store.stopNotes || typeof store.stopNotes !== "object" || Array.isArray(store.stopNotes))
+        store.stopNotes = {};
       if (!Array.isArray(store.expenses)) store.expenses = [];
       if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
       store.myPhotos = store.myPhotos.filter(function (p) {
@@ -893,6 +918,7 @@
         if (Array.isArray(s.expenses)) n += s.expenses.length;
         if (Array.isArray(s.myPhotos)) n += s.myPhotos.length;
         if (Array.isArray(s.customStops)) n += s.customStops.length;
+        if (s.stopNotes && typeof s.stopNotes === "object") n += Object.keys(s.stopNotes).length;
         if (s.wishlist && typeof s.wishlist === "object")
           Object.keys(s.wishlist).forEach(function (k) {
             if (Array.isArray(s.wishlist[k])) n += s.wishlist[k].length;
@@ -1006,6 +1032,8 @@
         wishPhotoBusy: false,
         editingWish: null,
         wishExpanded: {},
+        editingNote: null,
+        noteExpanded: {},
         wheelMin: 0,
         clockHour: 0,
         clockMin: 0,
@@ -1708,6 +1736,11 @@
           ui.stopFormErr = "找不到要編輯的自訂行程點。";
           return false;
         }
+        var rawNotes = String(f.notes || "").trim();
+        if (rawNotes.length > WISH_TEXT_MAX) {
+          ui.stopFormErr = "備註已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + rawNotes.length + " 字），請刪減 " + (rawNotes.length - WISH_TEXT_MAX) + " 字後再儲存。";
+          return false;
+        }
         var parsedCoord = parseCoordInput(f.coordText);
         if (parsedCoord.error) {
           ui.stopFormErr = parsedCoord.error;
@@ -1848,6 +1881,10 @@
         if (ui.openMoveId === stop.id) ui.openMoveId = null;
         if (ui.openDelayId === stop.id) ui.openDelayId = null;
         if (ui.openListId === stop.id) ui.openListId = null;
+        if (ui.editingNote && ui.editingNote.stopId === stop.id) ui.editingNote = null;
+        delete ui.noteExpanded["note-" + stop.id];
+        delete ui.noteExpanded["pkt-" + stop.id];
+        delete ui.noteExpanded["map-" + stop.id];
         ui.planNotice = "已刪除自訂行程點「" + stop.title + "」。";
         return true;
       }
@@ -2468,6 +2505,87 @@
         html += '<div class="wish-edit-foot">' +
           '<button type="button" class="btn" data-wish-cancel="1">取消</button>' +
           '<button type="button" class="btn primary" data-wish-save="1"' + (cm.over ? " disabled" : "") + '>儲存</button>' +
+          '</div>';
+        html += '</div></div>';
+        return html;
+      }
+      function expNoteCountMeta(rawText) {
+        var maxLen = 500;
+        var len = String(rawText == null ? "" : rawText).trim().length;
+        var cls = "wish-char-count" + (len > maxLen ? " is-over" : len >= 420 ? " is-near" : "");
+        var text = len + " / " + maxLen + " 字" + (len > maxLen ? ("（超過 " + (len - maxLen) + " 字）") : "");
+        return { len: len, cls: cls, text: text, over: len > maxLen };
+      }
+      function syncNoteTextClamps() {
+        if (ui.tab !== "plan" && ui.tab !== "map") return;
+        app.querySelectorAll("[data-note-text]").forEach(function (el) {
+          var key = el.getAttribute("data-note-text");
+          var btn = app.querySelector('[data-note-expand="' + key + '"]');
+          if (!btn) return;
+          var expanded = !!ui.noteExpanded[key];
+          var cs = window.getComputedStyle(el);
+          var lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.65) || 24;
+          var threshold = lh * 3 + 4;
+          var overflows;
+          if (expanded) {
+            el.classList.remove("is-clamped");
+            var fullH = el.getBoundingClientRect().height;
+            overflows = fullH > threshold;
+            if (!overflows) delete ui.noteExpanded[key];
+            btn.hidden = !overflows;
+            btn.textContent = "收起 ▴";
+            btn.setAttribute("aria-expanded", "true");
+          } else {
+            el.classList.add("is-clamped");
+            var clampedH = el.getBoundingClientRect().height;
+            el.classList.remove("is-clamped");
+            var natH = el.getBoundingClientRect().height;
+            el.classList.add("is-clamped");
+            overflows = (natH > clampedH + 2) || (natH > threshold);
+            btn.hidden = !overflows;
+            btn.textContent = "展開全文 ▾";
+            btn.setAttribute("aria-expanded", "false");
+          }
+        });
+      }
+      function renderStopNoteEditModal() {
+        var en = ui.editingNote;
+        if (!en || ui.simEnabled) return "";
+        var stop = stopById(en.stopId);
+        if (!stop) return "";
+        var cm = wishCountMeta(en.text);
+        var errText = en.err || (cm.over ? ("已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + cm.len + " 字），請刪減 " + (cm.len - WISH_TEXT_MAX) + " 字後再儲存。") : "");
+        var canRestoreOrig = !stop.custom && (String(stop.notes || "").trim() !== String(en.text || "").trim());
+        var html = '<div class="wish-edit-backdrop" data-note-edit-backdrop="1">';
+        html += '<div class="wish-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="note-edit-title">';
+        html += '<div class="wish-edit-head">' +
+          '<div class="wish-edit-head-text">' +
+          '<h2 id="note-edit-title">編輯「' + esc(stop.title) + '」備註</h2>' +
+          '<span id="note-edit-count" class="' + cm.cls + '" aria-live="polite">' + esc(cm.text) + '</span>' +
+          '</div>' +
+          '<button type="button" class="map-detail-close" data-note-cancel="1" aria-label="關閉備註編輯視窗">✕</button>' +
+          '</div>';
+        if (!stop.custom) {
+          html += '<div class="note-edit-orig-bar">' +
+            '<span class="tiny dim" style="font-weight:700">僅更新此手機備註，不改動原行程檔</span>' +
+            '<button type="button" class="wish-mini" id="note-edit-restore-btn" data-note-restore-modal="1"' +
+            (canRestoreOrig ? "" : " hidden") + '>恢復原定說明</button></div>';
+        }
+        html += '<textarea class="input wish-edit-textarea" id="note-edit-input" ' +
+          'placeholder="輸入這一站的行程說明、注意事項或攻略；可按 Enter 換行分段（最多 ' + WISH_TEXT_MAX + ' 字）" ' +
+          'aria-label="編輯行程備註">' + esc(en.text) + '</textarea>';
+        html += '<p id="note-edit-err" class="wish-error wish-edit-err" role="alert"' +
+          (errText ? "" : " hidden") + '>' + (errText ? ("⚠ " + esc(errText)) : "") + '</p>';
+        html += '<div id="note-edit-discard" class="wish-edit-discard" role="alert"' +
+          (en.confirmDiscard ? "" : " hidden") + '>' +
+          '<span>尚未儲存變更，要放棄這次修改嗎？</span>' +
+          '<div class="wish-edit-discard-btns">' +
+          '<button type="button" class="wish-mini" data-note-discard-keep="1">繼續編輯</button>' +
+          '<button type="button" class="wish-mini danger" data-note-discard-yes="1">放棄修改</button>' +
+          '</div></div>';
+        html += '<div class="wish-edit-foot">' +
+          '<button type="button" class="btn" data-note-cancel="1">取消</button>' +
+          '<button type="button" class="btn primary" data-note-save="1"' + (cm.over ? " disabled" : "") + '>儲存</button>' +
           '</div>';
         html += '</div></div>';
         return html;
@@ -3176,9 +3294,10 @@
           photos: myPhotoCount(null),
           checklist: checklistItemCount(),
           expenses: store.expenses.length,
-          customStops: (store.customStops || []).length
+          customStops: (store.customStops || []).length,
+          stopNotes: Object.keys(store.stopNotes || {}).length
         };
-        var hasData = counts.photos + counts.checklist + counts.expenses + counts.customStops > 0;
+        var hasData = counts.photos + counts.checklist + counts.expenses + counts.customStops + counts.stopNotes > 0;
         if (!last)
           return hasData
             ? "這支手機還沒有備份紀錄（舊版匯出的備份不會被記錄）。建議到「管理」分頁匯出完整 ZIP，存到手機檔案或雲端當保險。"
@@ -3192,6 +3311,8 @@
         var parts = [];
         if (counts.customStops - (last.customStops || 0) > 0)
           parts.push("自訂景點 +" + (counts.customStops - (last.customStops || 0)) + " 站");
+        if (counts.stopNotes - (last.stopNotes || 0) > 0)
+          parts.push("站點備註 +" + (counts.stopNotes - (last.stopNotes || 0)) + " 站");
         if (counts.photos - last.photos > 0)
           parts.push("照片 +" + (counts.photos - last.photos) + " 張");
         if (counts.checklist - last.checklist > 0)
@@ -3214,6 +3335,7 @@
           stops: snapshot.stops,
           customStops: snapshot.customStops || 0,
           pocket: snapshot.pocket || 0,
+          stopNotes: snapshot.stopNotes || 0,
           expenses: snapshot.expenses,
           checklist: snapshot.checklist,
           photos: snapshot.photos,
@@ -3258,6 +3380,7 @@
               ? "完整 ZIP，照片 " + last.photos + " 張、"
               : "JSON，照片 " + last.photos + " 張、") +
             (last.customStops ? "自訂 " + last.customStops + " 站、" : "") +
+            (last.stopNotes ? "站點備註 " + last.stopNotes + " 站、" : "") +
             "清單 " + last.checklist + " 項、記帳 " + last.expenses + " 筆）</p>";
         } else {
           html += '<p class="small dim" style="margin:0.5rem 0 0">還沒有備份紀錄；匯出完整 ZIP 存到手機檔案或雲端，就是一份保險。</p>';
@@ -3266,7 +3389,8 @@
         html += '<ul class="storage-rows">' +
           "<li>我的照片 " + st.myPhotos + " 張 · 清單照片 " + st.checklistPhotos + " 張</li>" +
           "<li>我的清單 " + checklistItemCount() + " 項 · 記帳 " + store.expenses.length +
-          " 筆 · 行程 " + formatStopCountText(STOPS.length, (store.customStops || []).length, (store.pocket || []).length) + "</li>" +
+          " 筆 · 行程 " + formatStopCountText(STOPS.length, (store.customStops || []).length, (store.pocket || []).length) +
+          (Object.keys(store.stopNotes || {}).length ? " · 站點備註 " + Object.keys(store.stopNotes || {}).length + " 站" : "") + "</li>" +
           "<li>這支手機的照片（IndexedDB 大容量區）：" + st.photoCount + " 張，約 " +
           fmtBytes(st.photoBytes) +
           (st.memoryOnlyCount ? "；⚠ 另有 " + st.memoryOnlyCount + " 張僅在畫面暫存、尚未寫入大容量區（約 " + fmtBytes(st.memoryOnlyBytes) + "）" : "") +
@@ -4362,6 +4486,9 @@
         }
         if (ui.editingWish) {
           html += renderWishEditModal();
+        }
+        if (ui.editingNote) {
+          html += renderStopNoteEditModal();
         }
         if (ui.sensitiveWarn && ui.sensitiveWarn.length) {
           html += '<div class="sensitive-backdrop"><div class="sensitive-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sensitive-title" aria-describedby="sensitive-desc">';
@@ -7037,7 +7164,7 @@
               actual.arrival != null ? fmt(actual.arrival) : "",
               actual.departure != null ? fmt(actual.departure) : "",
               epochJstText(v.firstSeenAt), epochJstText(v.lastInsideAt),
-              s.notes || ""]);
+              effectiveNotesOf(s)]);
           });
         });
         activePocket().forEach(function (pid, pi) {
@@ -7048,7 +7175,7 @@
             ps.mapcode || "", ps.mapcodeNote || "", ps.tel || "", ps.telNote || "",
             ps.parkNavQuery || "", ps.parkMapcode || "", "", "", 0, "", ps.funpass || "", "", "",
             ps.lat == null ? "" : ps.lat, ps.lng == null ? "" : ps.lng,
-            geoRadiusFor(ps), "", "", "", "", ps.notes || ""]);
+            geoRadiusFor(ps), "", "", "", "", effectiveNotesOf(ps)]);
         });
         return toCsvText(rows);
       }
@@ -7076,6 +7203,7 @@
         var rows = exportRows();
         var csCount = (store.customStops || []).length;
         var pktCount = (store.pocket || []).length;
+        var snCount = Object.keys(store.stopNotes || {}).length;
         var stopSummary = formatStopCountText(STOPS.length, csCount, pktCount);
         var csvKinds = {
           "combined-csv": ["沖繩行程合併_", combinedCsvText,
@@ -7119,7 +7247,7 @@
         function backupSnapshot(kind) {
           return {
             kind: kind, failedPhotos: missingCount,
-            stops: STOPS.length + csCount, customStops: csCount, pocket: pktCount,
+            stops: STOPS.length + csCount, customStops: csCount, pocket: pktCount, stopNotes: snCount,
             expenses: store.expenses.length, checklist: checklistItemCount(),
             photos: myPhotoCount(null), checklistPhotos: checklistPhotoCount()
           };
@@ -7585,6 +7713,7 @@
             myPhotos: (storeData.myPhotos || []).length,
             customStops: (storeData.customStops || []).length,
             pocket: (storeData.pocket || []).length,
+            stopNotes: Object.keys(storeData.stopNotes || {}).length,
             missingPhotos: missingPhotoFiles,
             visits: Object.keys(storeData.geoVisits || {}).length,
             exportedAt: data.exportedAt || ""
@@ -7719,7 +7848,7 @@
         var fresh = {
           schemaVersion: 2, delays: {}, expenses: [], rate: null, manualRate: null,
           wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
-          geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, myPhotos: []
+          geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, stopNotes: {}, myPhotos: []
         };
         store = Object.assign(fresh, next);
         if (!Array.isArray(store.expenses)) store.expenses = [];
@@ -7732,6 +7861,7 @@
         if (!Array.isArray(store.customStops)) store.customStops = [];
         if (!Array.isArray(store.pocket)) store.pocket = [];
         if (!store.stopDurations || typeof store.stopDurations !== "object" || Array.isArray(store.stopDurations)) store.stopDurations = {};
+        if (!store.stopNotes || typeof store.stopNotes !== "object" || Array.isArray(store.stopNotes)) store.stopNotes = {};
         if (!store.delays || typeof store.delays !== "object") store.delays = {};
         if (!Array.isArray(store.geoPrompts)) store.geoPrompts = [];
         if (!Array.isArray(store.myPhotos)) store.myPhotos = [];
@@ -7750,6 +7880,9 @@
         ui.openMoveId = null;
         ui.openVisitEditId = null;
         ui.editingWish = null;
+        ui.editingNote = null;
+        ui.wishExpanded = {};
+        ui.noteExpanded = {};
         ui.editingExpenseId = null;
         ui.addStopOpen = false;
         ui.stopForm = null;
@@ -8009,7 +8142,7 @@
           rate: store.rate || null, manualRate: store.manualRate || null,
           wishlist: {}, geoEnabled: !!store.geoEnabled, geoVisits: {},
           geoTrack: null, geoPrompts: [],
-          geoRadius: store.geoRadius || {}, skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {},
+          geoRadius: store.geoRadius || {}, skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, stopNotes: {},
           myPhotos: store.myPhotos || []
         };
         clearSimAndGeoUi();
@@ -8017,6 +8150,9 @@
         sensitiveApprovedTexts = {};
         ui.openListId = null;
         ui.editingWish = null;
+        ui.editingNote = null;
+        ui.wishExpanded = {};
+        ui.noteExpanded = {};
         ui.wishInputs = {};
         ui.wishDraftList = {};
         try { window.localStorage.removeItem(DRAFT_KEY); } catch (e) {}
@@ -8213,12 +8349,19 @@
         dayMapHandle = null;
         app.innerHTML = html;
         bindEvents(stops);
-        if (ui.tab === "map") mountDayMap(stops);
-        if (ui.tab === "plan" && ui.openListId != null) {
-          syncWishTextClamps();
+        if (ui.tab === "map") {
+          mountDayMap(stops);
+          syncNoteTextClamps();
+        }
+        if (ui.tab === "plan") {
+          syncNoteTextClamps();
+          if (ui.openListId != null) syncWishTextClamps();
           app.querySelectorAll(".wish-add-ta").forEach(resizeWishTextarea);
         }
-        if (ui.editingWish) syncWishEditViewport();
+        if (ui.tab === "money") {
+          app.querySelectorAll(".wish-add-ta").forEach(resizeWishTextarea);
+        }
+        if (ui.editingWish || ui.editingNote) syncWishEditViewport();
         scheduleReview();
       }
 
@@ -8227,6 +8370,7 @@
       // refreshes the capacity estimate; no manual button needed.
       function enterTabHooks() {
         if (ui.tab !== "plan" && ui.editingWish) ui.editingWish = null;
+        if (ui.tab !== "plan" && ui.tab !== "map" && ui.editingNote) ui.editingNote = null;
         if (ui.tab === "backup") {
           requestPersistentStorage();
           refreshStorageEstimate(true);
@@ -8658,7 +8802,12 @@
             '</div>' +
             '<label class="field">Google 導航關鍵字（留空：有座標用座標導航，無座標用名稱＋沖繩）' +
             '<input type="text" class="input" id="sf-nav" maxlength="120" placeholder="例如：幸せのパンケーキ ウミカジテラス" value="' + esc(f.navQuery || "") + '"></label>' +
-            '<label class="field">備註<textarea class="input" id="sf-notes" rows="2" maxlength="300" placeholder="例如：雨天備案、先抽號碼牌">' + esc(f.notes || "") + '</textarea></label>' +
+            (function () {
+              var sfCm = wishCountMeta(f.notes || "");
+              return '<label class="field">備註（可換行，最多 ' + WISH_TEXT_MAX + ' 字）' +
+                '<textarea class="input wish-add-ta" id="sf-notes" rows="2" placeholder="例如：雨天備案、先抽號碼牌">' + esc(f.notes || "") + '</textarea>' +
+                '<span id="sf-notes-count" class="' + sfCm.cls + '" style="display:block;margin-top:0.2rem"' + (sfCm.len > 0 ? "" : " hidden") + '>' + esc(sfCm.text) + '</span></label>';
+            })() +
             '</div></details>';
           html += '<div class="btnrow">' +
             '<button type="button" class="btn primary" data-sf-save="1">' + (isEdit ? "儲存修改" : "新增行程點") + "</button>" +
@@ -8682,7 +8831,16 @@
                 '<span class="badge-fixed ' + (ps.custom ? "badge-custom" : "badge-moved") + '">' +
                 (ps.custom ? "自訂景點" : "原定 " + esc(ps.day.slice(5).replace("-", "/"))) + "</span>" +
                 '<span class="small dim">預計 ' + effectiveDurationOf(ps) + " 分</span></div>";
-              if (ps.notes) html += '<p class="small dim" style="margin:0.2rem 0 0">' + esc(ps.notes) + "</p>";
+              var psNote = effectiveNotesOf(ps);
+              if (psNote) {
+                var pktKey = "pkt-" + ps.id;
+                var pktExp = !!ui.noteExpanded[pktKey];
+                html += '<div class="stop-notes-box pocket-notes-box">' +
+                  '<p class="small dim stop-note-text' + (pktExp ? "" : " is-clamped") +
+                  '" style="margin:0;white-space:pre-wrap;line-height:1.55" data-note-text="' + esc(pktKey) + '">' + esc(psNote) + "</p>" +
+                  '<button type="button" class="wish-expand-btn" data-note-expand="' + esc(pktKey) +
+                  '" aria-expanded="' + pktExp + '" hidden>' + (pktExp ? "收起 ▴" : "展開全文 ▾") + '</button></div>';
+              }
               if (ed.length) {
                 html += '<div class="pocket-days">';
                 ed.forEach(function (dKey) {
@@ -8696,7 +8854,9 @@
               }
               html += '<div class="pocket-ops">' +
                 '<a class="visit-mini" style="text-decoration:none" href="' + esc(navUrl(ps)) +
-                '" target="_blank" rel="noopener noreferrer">Google 導航</a>';
+                '" target="_blank" rel="noopener noreferrer">Google 導航</a>' +
+                '<button type="button" class="visit-mini" data-note-edit="' + esc(ps.id) + '"' + (ui.simEnabled ? " disabled" : "") + '>' +
+                (psNote ? "✎ 編輯備註" : "+ 備註") + '</button>';
               if (!ps.custom && !origPastP) {
                 html += '<button type="button" class="visit-mini" data-move-restore="' + esc(ps.id) + '">移回原定 ' +
                   esc(ps.day.slice(5).replace("-", "/")) + "</button>";
@@ -8807,11 +8967,37 @@
           if (ui.openDelayId === s.id) html += renderDelayPanel(s, delay, delayFromStop);
           if (ui.openListId === s.id) html += renderWishPanel(s);
           html += stopPhotos(s);
-          if (s.notes) html += '<p class="notes">' + esc(s.notes) + "</p>";
+          var stopNote = effectiveNotesOf(s);
+          var noteHasOv = hasCustomStopNote(s);
+          var noteKey = "note-" + s.id;
+          var noteIsExp = !!ui.noteExpanded[noteKey];
+          var noteSimDis = ui.simEnabled ? " disabled" : "";
+          if (stopNote) {
+            html += '<div class="stop-notes-box">' +
+              '<div class="stop-notes-head">' +
+              '<span class="stop-notes-label">行程備註' +
+              (noteHasOv ? ' <span class="stop-notes-tag">已編輯</span>' : "") + '</span>' +
+              '<button type="button" class="wish-mini stop-note-edit-btn" data-note-edit="' + esc(s.id) + '"' + noteSimDis +
+              ' aria-label="編輯行程備註：' + esc(s.title) + '">編輯備註</button></div>' +
+              '<p class="notes stop-note-text' + (noteIsExp ? "" : " is-clamped") + '" data-note-text="' + esc(noteKey) + '">' + esc(stopNote) + "</p>" +
+              '<button type="button" class="wish-expand-btn" data-note-expand="' + esc(noteKey) + '" aria-expanded="' + noteIsExp + '" hidden>' +
+              (noteIsExp ? "收起 ▴" : "展開全文 ▾") + '</button></div>';
+          } else {
+            html += '<div class="stop-notes-empty">' +
+              '<button type="button" class="wish-mini stop-note-edit-btn" data-note-edit="' + esc(s.id) + '"' + noteSimDis +
+              ' aria-label="新增行程備註：' + esc(s.title) + '">+ 新增備註</button>' +
+              (noteHasOv && s.notes
+                ? '<button type="button" class="wish-mini" data-note-restore="' + esc(s.id) + '"' + noteSimDis + '>恢復原定說明</button>'
+                : "") + '</div>';
+          }
           if (s.title.indexOf("OTS 接駁點") >= 0) {
-            html += '<p class="notes">路線：① 國際線入境大廳前方自動門出去，向右轉一直直行。' +
+            var otsExp = !!ui.noteExpanded["ots-route"];
+            html += '<div class="stop-notes-box">' +
+              '<p class="notes stop-note-text' + (otsExp ? "" : " is-clamped") + '" data-note-text="ots-route">路線：① 國際線入境大廳前方自動門出去，向右轉一直直行。' +
               "② 朝國內線方向前進，中間會經過斑馬線，不用懷疑繼續前行。" +
-              "③ 一路直行到國內線後，穿越左手邊人行道到 10A 巴士站，尋找 OTS 舉牌工作人員報到。正常步行約 7–10 分鐘。</p>";
+              "③ 一路直行到國內線後，穿越左手邊人行道到 10A 巴士站，尋找 OTS 舉牌工作人員報到。正常步行約 7–10 分鐘。</p>" +
+              '<button type="button" class="wish-expand-btn" data-note-expand="ots-route" aria-expanded="' + otsExp + '" hidden>' +
+              (otsExp ? "收起 ▴" : "展開全文 ▾") + '</button></div>';
             html += infoImage("assets/ots-route.jpg", "OTS 租車取車路線（那霸機場一樓平面圖）",
               "OTS 取車路線圖：國際線入境後步行到 10A 巴士站的路線與照片");
           }
@@ -9043,8 +9229,27 @@
             ? '<span class="badge-fixed">距你直線 ' + fmtKm(distFromMeKm(s)) + "</span>" : "") +
           "</p></div>" +
           '<button type="button" class="map-detail-close" data-map-close="1" aria-label="關閉站點資訊">✕</button></div>';
-        if (s.notes)
-          html += '<p class="small" style="margin:0.5rem 0 0;line-height:1.7">' + esc(s.notes) + "</p>";
+        var mapNote = effectiveNotesOf(s);
+        var mapNoteKey = "map-" + s.id;
+        var mapNoteExp = !!ui.noteExpanded[mapNoteKey];
+        var mapNoteOv = hasCustomStopNote(s);
+        var mapSimDis = ui.simEnabled ? " disabled" : "";
+        if (mapNote) {
+          html += '<div class="stop-notes-box map-notes-box">' +
+            '<div class="stop-notes-head">' +
+            '<span class="stop-notes-label">行程備註' +
+            (mapNoteOv ? ' <span class="stop-notes-tag">已編輯</span>' : "") + '</span>' +
+            '<button type="button" class="wish-mini stop-note-edit-btn" data-map-note-edit="' + esc(s.id) + '"' + mapSimDis +
+            ' aria-label="編輯行程備註：' + esc(s.title) + '">編輯備註</button></div>' +
+            '<p class="small stop-note-text' + (mapNoteExp ? "" : " is-clamped") +
+            '" style="margin:0;line-height:1.65;white-space:pre-wrap" data-note-text="' + esc(mapNoteKey) + '">' + esc(mapNote) + "</p>" +
+            '<button type="button" class="wish-expand-btn" data-note-expand="' + esc(mapNoteKey) +
+            '" aria-expanded="' + mapNoteExp + '" hidden>' + (mapNoteExp ? "收起 ▴" : "展開全文 ▾") + '</button></div>';
+        } else {
+          html += '<div class="stop-notes-empty">' +
+            '<button type="button" class="wish-mini stop-note-edit-btn" data-map-note-edit="' + esc(s.id) + '"' + mapSimDis +
+            ' aria-label="新增行程備註：' + esc(s.title) + '">+ 新增備註</button></div>';
+        }
         html += '<div class="btnrow"><a class="btn primary" href="' + esc(navUrl(s)) +
           '" target="_blank" rel="noopener noreferrer">Google 導航到此站</a>';
         if (s.tel)
@@ -9105,6 +9310,7 @@
         if (!stop) { detail.hidden = true; detail.innerHTML = ""; return; }
         detail.innerHTML = mapDetailHtml(stop, num);
         detail.hidden = false;
+        syncNoteTextClamps();
         if (opts.scrollToMap) {
           var wrap = document.getElementById("day-map-wrap");
           if (wrap) wrap.scrollIntoView({ block: "nearest" });
@@ -9463,7 +9669,7 @@
           '<button type="button" class="btn" data-export="checklist-csv"' +
           (ui.exportBusy ? " disabled" : "") + ">清單 CSV</button></div>");
         html += helpDetails("backup-format", "備份內容與儲存步驟說明",
-          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含自訂景點與座標、改期調序、停留分鐘、待排口袋、判定半徑、實際抵達／離開時間、清單文字與清單照片，以及每站「我的照片」）、expenses.csv、itinerary.csv、checklist.csv 與照片檔。JSON 與備份文字同樣包含完整資料與照片，但照片多時檔案較大，保險副本仍建議使用 ZIP。</p>' +
+          '<p>完整 ZIP 可在下方「從備份還原」直接選來還原，不必先解壓。ZIP 內含 backup.json（含自訂景點與座標、站點備註修改、改期調序、停留分鐘、待排口袋、判定半徑、實際抵達／離開時間、清單文字與清單照片，以及每站「我的照片」）、expenses.csv、itinerary.csv、checklist.csv 與照片檔。JSON 與備份文字同樣包含完整資料與照片，但照片多時檔案較大，保險副本仍建議使用 ZIP。</p>' +
           '<p>iPhone 請按「分享／儲存備份檔」，在分享選單選「儲存到檔案」，完成後才記錄上次備份。若分享選單打不開，改按紅色「在新分頁開啟備份檔」，在新分頁用 Safari 分享選「儲存到檔案」（或長按選「下載連結的檔案」），回本頁按「我已確認存好了」才記錄；或按「複製備份文字」把完整備份貼到備忘錄，之後用下方「貼上備份文字還原」救回。</p>');
         if (ui.exportBusy)
           html += '<p class="small" style="margin:0.75rem 0 0;font-weight:700" aria-live="polite">正在產生檔案，請稍候…完成後會出現檔案名稱、大小與「分享／儲存」按鈕。</p>';
@@ -9474,7 +9680,7 @@
         html += "</section>";
         html += '<section class="card" aria-label="備份還原"><h2>從備份還原</h2>';
         html += helpDetails("restore-how", "還原說明",
-          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：自訂景點與座標、改期調序、停留分鐘、待排口袋、記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
+          '<p>選檔後會先顯示備份內容筆數，確認後才覆蓋目前資料。還原範圍：自訂景點與座標、站點備註修改、改期調序、停留分鐘、待排口袋、記帳、延誤調整、每站的「我的清單」（文字＋清單照片）、判定半徑、實際抵達／離開時間與「我的照片」。行程內容以目前版本為準。還原會回到備份當下的狀態，備份之後新增的內容不在備份裡、會被取代，所以重要變更後請重新匯出備份。若備份檔不含照片或有缺漏，目前手機上的「我的照片」會保留或合併，不會被清空。</p>');
         html += '<div class="btnrow"><label class="btn" for="import-file" style="cursor:pointer">選擇備份檔（ZIP或JSON）</label></div>' +
           '<input type="file" id="import-file" accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" aria-label="備份檔（ZIP或JSON）" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">';
         html += helpDetails("restore-paste", "貼上備份文字還原",
@@ -9492,6 +9698,7 @@
             (ps.exportedAt ? "（備份時間 " + esc(fmtBackupTime(Date.parse(ps.exportedAt))) + "）" : "") +
             "</strong><ul style=\"margin:0.5rem 0 0;padding-left:1.25rem\">" +
             "<li>行程 " + formatStopCountText(STOPS.length, ps.customStops || 0, ps.pocket || 0) +
+            (ps.stopNotes ? "（含自訂備註 " + ps.stopNotes + " 站）" : "") +
             "，實際抵達／離開 " + ps.visits + " 站</li>" +
             "<li>記帳 " + ps.expenses + " 筆（目前 " + store.expenses.length + " 筆）</li>" +
             "<li>我的清單 " + ps.wishlist + " 項（清單照片 " + (ps.checklistPhotos || 0) +
@@ -9514,6 +9721,7 @@
               });
               (sd.myPhotos || []).forEach(function (p) { texts.push(p && p.caption); });
               (sd.customStops || []).forEach(function (cs) { if (cs) { texts.push(cs.title); texts.push(cs.notes); } });
+              Object.keys(sd.stopNotes || {}).forEach(function (k) { texts.push(sd.stopNotes[k]); });
               var labels = sensitiveLabelsIn(texts);
               return labels.length
                 ? '<br><strong>⚠ 備份內容含疑似敏感資料（' + esc(labels.join("、")) +
@@ -9939,7 +10147,10 @@
             (scM.isMoved ? "（原定 " + s.day.slice(5).replace("-", "/") + "）" : "") + "</option>";
         });
         html += "</select></label>";
-        html += '<label class="field">備註<input class="input" id="exp-note" placeholder="例如：蝦蝦飯午餐（勿寫訂位代號等敏感資料）" value="' + esc(ui.expNote) + '"></label>';
+        var expNoteCm = expNoteCountMeta(ui.expNote);
+        html += '<label class="field">備註（可換行，最多 500 字）' +
+          '<textarea class="input wish-add-ta" id="exp-note" rows="2" placeholder="例如：蝦蝦飯午餐、藥妝明細（勿寫訂位代號等敏感資料）">' + esc(ui.expNote) + '</textarea>' +
+          '<span id="exp-note-count" class="' + expNoteCm.cls + '" style="display:block;margin-top:0.2rem"' + (expNoteCm.len > 0 ? "" : " hidden") + '>' + esc(expNoteCm.text) + '</span></label>';
         if (ui.moneyError) html += '<p class="error">' + esc(ui.moneyError) + "</p>";
         if (saveState.failed) html += saveStatusHtml("記帳");
         html += '<button type="button" class="btn primary full-btn" id="add-expense">' +
@@ -9961,7 +10172,8 @@
               esc(expenseTaxSummary(e)) + " · " +
               esc(e.payment === "刷卡" ? "刷卡" : "現金") +
               (e.rateJpyToTwd ? " · 鎖定匯率 " + Number(e.rateJpyToTwd).toFixed(4) : "") +
-              (stop ? " · " + esc(stop.title) : "") + (e.note ? " · " + esc(e.note) : "") + "</p></div>" +
+              (stop ? " · " + esc(stop.title) : "") + "</p>" +
+              (e.note ? '<p class="small dim" style="margin:0.2rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere">' + esc(e.note) + "</p>" : "") + "</div>" +
               '<span style="display:flex;gap:0.35rem;flex-shrink:0">' +
               '<button type="button" class="btn" data-edit-expense="' + e.id +
               '" aria-label="編輯記帳 ' + e.amountJpy + ' 日圓" style="padding:0.25rem 0.75rem">編輯</button>' +
@@ -10103,6 +10315,7 @@
             ui.openMoveId = null;
             ui.openListId = null;
             ui.editingWish = null;
+            ui.editingNote = null;
             render();
           });
         });
@@ -10155,6 +10368,43 @@
             var copyBtn = ev.target.closest("[data-map-copy]");
             var stepBtn = ev.target.closest("[data-map-step]");
             var nearbyBtn = ev.target.closest("[data-map-nearby]");
+            var mapNoteExpBtn = ev.target.closest("[data-note-expand]");
+            var mapNoteEditBtn = ev.target.closest("[data-map-note-edit]");
+            if (mapNoteExpBtn) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              var mKey = mapNoteExpBtn.getAttribute("data-note-expand");
+              var mNext = !ui.noteExpanded[mKey];
+              if (mNext) ui.noteExpanded[mKey] = true;
+              else delete ui.noteExpanded[mKey];
+              var mEl = mapDetail.querySelector('[data-note-text="' + mKey + '"]');
+              if (mEl) mEl.classList.toggle("is-clamped", !mNext);
+              mapNoteExpBtn.textContent = mNext ? "收起 ▴" : "展開全文 ▾";
+              mapNoteExpBtn.setAttribute("aria-expanded", String(mNext));
+              return;
+            }
+            if (mapNoteEditBtn) {
+              if (ui.simEnabled) return;
+              var mSid = mapNoteEditBtn.getAttribute("data-map-note-edit");
+              var mStop = stopById(mSid);
+              if (!mStop) return;
+              var mCur = effectiveNotesOf(mStop);
+              ui.editingNote = {
+                stopId: mStop.id,
+                origText: mCur,
+                text: mCur,
+                confirmDiscard: false,
+                err: null
+              };
+              renderKeepScroll();
+              syncWishEditViewport();
+              var mInp = document.getElementById("note-edit-input");
+              if (mInp) {
+                mInp.scrollTop = 0;
+                try { mInp.focus({ preventScroll: true }); } catch (e) { mInp.focus(); }
+              }
+              return;
+            }
             if (closeBtn) {
               if (dayMapHandle) {
                 dayMapHandle.selectPlace(null);
@@ -10443,6 +10693,16 @@
             if (el) el.addEventListener("input", function () {
               syncStopFormFields();
               if (fid === "sf-coord") updateCoordHintDom();
+              if (fid === "sf-notes") {
+                resizeWishTextarea(el);
+                var sfCm = wishCountMeta(el.value);
+                var sfCnt = document.getElementById("sf-notes-count");
+                if (sfCnt) {
+                  sfCnt.className = sfCm.cls;
+                  sfCnt.textContent = sfCm.text;
+                  sfCnt.hidden = sfCm.len === 0;
+                }
+              }
             });
           });
           var sfDayEl = document.getElementById("sf-day");
@@ -10719,15 +10979,199 @@
           });
         });
         // ---- per-stop wishlist （我的清單） ----
+        app.querySelectorAll("[data-note-expand]").forEach(function (btn) {
+          if (btn.closest && btn.closest("#map-detail")) return;
+          btn.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var key = btn.getAttribute("data-note-expand");
+            var next = !ui.noteExpanded[key];
+            if (next) ui.noteExpanded[key] = true;
+            else delete ui.noteExpanded[key];
+            var el = app.querySelector('[data-note-text="' + key + '"]');
+            if (el) el.classList.toggle("is-clamped", !next);
+            btn.textContent = next ? "收起 ▴" : "展開全文 ▾";
+            btn.setAttribute("aria-expanded", String(next));
+          });
+        });
+        app.querySelectorAll("[data-note-edit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.planNotice = SIM_BLOCK_MSG; renderKeepScroll(); return; }
+            var sid = btn.getAttribute("data-note-edit");
+            var stop = stopById(sid);
+            if (!stop) return;
+            var cur = effectiveNotesOf(stop);
+            ui.editingNote = {
+              stopId: stop.id,
+              origText: cur,
+              text: cur,
+              confirmDiscard: false,
+              err: null
+            };
+            renderKeepScroll();
+            syncWishEditViewport();
+            var el = document.getElementById("note-edit-input");
+            if (el) {
+              el.scrollTop = 0;
+              try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+            }
+          });
+        });
+        app.querySelectorAll("[data-note-restore]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.planNotice = SIM_BLOCK_MSG; renderKeepScroll(); return; }
+            var sid = btn.getAttribute("data-note-restore");
+            var stop = stopById(sid);
+            if (!stop || stop.custom) return;
+            if (store.stopNotes && Object.prototype.hasOwnProperty.call(store.stopNotes, stop.id)) {
+              delete store.stopNotes[stop.id];
+              save();
+              ui.planNotice = "已將「" + stop.title + "」恢復為原定行程說明。";
+              renderKeepScroll();
+            }
+          });
+        });
+        function syncNoteEditModalStatus() {
+          var en = ui.editingNote;
+          if (!en) return;
+          var stop = stopById(en.stopId);
+          var cm = wishCountMeta(en.text);
+          var cntEl = document.getElementById("note-edit-count");
+          if (cntEl) {
+            cntEl.className = cm.cls;
+            cntEl.textContent = cm.text;
+          }
+          var errText = en.err || (cm.over ? ("已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + cm.len + " 字），請刪減 " + (cm.len - WISH_TEXT_MAX) + " 字後再儲存。") : "");
+          var errEl = document.getElementById("note-edit-err");
+          if (errEl) {
+            errEl.textContent = errText ? ("⚠ " + errText) : "";
+            errEl.hidden = !errText;
+          }
+          var discEl = document.getElementById("note-edit-discard");
+          if (discEl) discEl.hidden = !en.confirmDiscard;
+          var saveBtn = app.querySelector("[data-note-save]");
+          if (saveBtn) saveBtn.disabled = cm.over;
+          var rstBtn = document.getElementById("note-edit-restore-btn");
+          if (rstBtn && stop && !stop.custom) {
+            rstBtn.hidden = (String(stop.notes || "").trim() === String(en.text || "").trim());
+          }
+        }
+        function requestCloseNoteEdit() {
+          var en = ui.editingNote;
+          if (!en) return;
+          var inp = document.getElementById("note-edit-input");
+          if (inp) en.text = inp.value;
+          if (en.text !== en.origText) {
+            en.confirmDiscard = true;
+            syncNoteEditModalStatus();
+            var keepBtn = app.querySelector("[data-note-discard-keep]");
+            if (keepBtn) { try { keepBtn.focus({ preventScroll: true }); } catch (e) { keepBtn.focus(); } }
+            return;
+          }
+          ui.editingNote = null;
+          renderKeepScroll();
+        }
+        var noteEditBackdrop = app.querySelector("[data-note-edit-backdrop]");
+        if (noteEditBackdrop) {
+          noteEditBackdrop.addEventListener("click", function (ev) {
+            if (ev.target === noteEditBackdrop) requestCloseNoteEdit();
+          });
+        }
+        var noteEditInput = document.getElementById("note-edit-input");
+        if (noteEditInput) {
+          noteEditInput.addEventListener("input", function () {
+            if (!ui.editingNote) return;
+            ui.editingNote.text = noteEditInput.value;
+            ui.editingNote.err = null;
+            if (ui.editingNote.confirmDiscard) ui.editingNote.confirmDiscard = false;
+            syncNoteEditModalStatus();
+          });
+          noteEditInput.addEventListener("keydown", function (e) {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              var saveBtn = app.querySelector("[data-note-save]");
+              if (saveBtn && !saveBtn.disabled) saveBtn.click();
+            }
+          });
+        }
+        app.querySelectorAll("[data-note-restore-modal]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var en = ui.editingNote;
+            if (!en) return;
+            var stop = stopById(en.stopId);
+            if (!stop || stop.custom) return;
+            en.text = String(stop.notes || "");
+            en.err = null;
+            en.confirmDiscard = false;
+            var inp = document.getElementById("note-edit-input");
+            if (inp) inp.value = en.text;
+            syncNoteEditModalStatus();
+          });
+        });
+        app.querySelectorAll("[data-note-save]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (ui.simEnabled) { ui.planNotice = SIM_BLOCK_MSG; ui.editingNote = null; renderKeepScroll(); return; }
+            var en = ui.editingNote;
+            if (!en) return;
+            var inp = document.getElementById("note-edit-input");
+            if (inp) en.text = inp.value;
+            var text = en.text.trim();
+            var stop = stopById(en.stopId);
+            if (!stop) { ui.editingNote = null; renderKeepScroll(); return; }
+            if (text.length > WISH_TEXT_MAX) {
+              en.err = "已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + text.length + " 字），請刪減 " + (text.length - WISH_TEXT_MAX) + " 字後再儲存。";
+              syncNoteEditModalStatus();
+              if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
+              return;
+            }
+            guardSensitive(text, function () {
+              if (stop.custom) {
+                stop.notes = text;
+                if (store.stopNotes && Object.prototype.hasOwnProperty.call(store.stopNotes, stop.id)) delete store.stopNotes[stop.id];
+              } else {
+                if (text === String(stop.notes || "").trim()) {
+                  delete store.stopNotes[stop.id];
+                } else {
+                  store.stopNotes[stop.id] = text;
+                }
+              }
+              ui.editingNote = null;
+              var savedOk = save();
+              ui.planNotice = savedOk
+                ? ("已更新「" + stop.title + "」的行程備註並儲存。")
+                : "⚠ 備註儲存失敗：請到「管理」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+              renderKeepScroll();
+            }, "#note-edit-input");
+          });
+        });
+        app.querySelectorAll("[data-note-cancel]").forEach(function (btn) {
+          btn.addEventListener("click", requestCloseNoteEdit);
+        });
+        app.querySelectorAll("[data-note-discard-keep]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (!ui.editingNote) return;
+            ui.editingNote.confirmDiscard = false;
+            syncNoteEditModalStatus();
+            var el = document.getElementById("note-edit-input");
+            if (el) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+          });
+        });
+        app.querySelectorAll("[data-note-discard-yes]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.editingNote = null;
+            renderKeepScroll();
+          });
+        });
         app.querySelectorAll("[data-list-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var id = btn.getAttribute("data-list-toggle");
             ui.openListId = ui.openListId === id ? null : id;
             ui.editingWish = null;
+            ui.editingNote = null;
             ui.wishNotice = null;
             ui.wishError = null;
             if (ui.openListId != null && !wishPhotoLoadOk) loadWishPhotos();
-            render();
+            renderKeepScroll();
           });
         });
         function wishListFor(stopId) {
@@ -11478,6 +11922,7 @@
             ui.simStartedAtReal = Date.now();
             ui.pendingEarlyVisit = null;
             ui.editingWish = null;
+            ui.editingNote = null;
             ui.wishError = null;
             ui.wishNotice = null;
             ui.openDelayId = null;
@@ -11518,6 +11963,7 @@
             ui.simPocket = (store.pocket || []).slice();
             ui.simStopDurations = JSON.parse(JSON.stringify(store.stopDurations || {}));
             ui.editingWish = null;
+            ui.editingNote = null;
             ui.wishError = null;
             ui.wishNotice = null;
             ui.planNotice = null;
@@ -11843,7 +12289,18 @@
         var expStop = document.getElementById("exp-stop");
         if (expStop) expStop.addEventListener("change", function () { ui.expStopId = expStop.value; saveDrafts(); });
         var expNote = document.getElementById("exp-note");
-        if (expNote) expNote.addEventListener("input", function () { ui.expNote = expNote.value; saveDrafts(); });
+        if (expNote) expNote.addEventListener("input", function () {
+          ui.expNote = expNote.value;
+          saveDrafts();
+          resizeWishTextarea(expNote);
+          var eCm = expNoteCountMeta(expNote.value);
+          var eCnt = document.getElementById("exp-note-count");
+          if (eCnt) {
+            eCnt.className = eCm.cls;
+            eCnt.textContent = eCm.text;
+            eCnt.hidden = eCm.len === 0;
+          }
+        });
         var addBtn = document.getElementById("add-expense");
         if (addBtn) addBtn.addEventListener("click", function () {
           if (ui.simEnabled) { ui.moneyError = SIM_BLOCK_MSG; render(); return; }
@@ -11860,7 +12317,13 @@
             render();
             return;
           }
-          guardSensitive(ui.expNote.trim(), function () {
+          var trimmedExpNote = ui.expNote.trim();
+          if (trimmedExpNote.length > 500) {
+            ui.moneyError = "備註已超過 500 字上限（目前 " + trimmedExpNote.length + " 字），請刪減後再儲存。";
+            renderKeepScroll();
+            return;
+          }
+          guardSensitive(trimmedExpNote, function () {
           if (ui.editingExpenseId != null) {
             var target = store.expenses.filter(function (e) { return e.id === ui.editingExpenseId; })[0];
             if (target) {
@@ -12046,6 +12509,12 @@
           var escBtn = app.querySelector("[data-wish-cancel]");
           if (escBtn) escBtn.click();
           else { ui.editingWish = null; renderKeepScroll(); }
+          return;
+        }
+        if (e.key === "Escape" && ui.editingNote) {
+          var escNBtn = app.querySelector("[data-note-cancel]");
+          if (escNBtn) escNBtn.click();
+          else { ui.editingNote = null; renderKeepScroll(); }
         }
       });
       if (window.visualViewport) {
@@ -12057,6 +12526,7 @@
         if (wishClampResizeTimer) clearTimeout(wishClampResizeTimer);
         wishClampResizeTimer = setTimeout(function () {
           wishClampResizeTimer = null;
+          syncNoteTextClamps();
           syncWishTextClamps();
         }, 120);
       });
@@ -12086,7 +12556,7 @@
         if (ui.tab === "map") return; // never rebuild the map under the user; sim clock ticks here
         if (document.visibilityState && document.visibilityState !== "visible") return;
         if (ui.filePickerOpen || ui.myPhotoBusy || ui.wishPhotoBusy ||
-            ui.sensitiveWarn || ui.zoom || ui.phrase || ui.openDelayId != null || ui.openMoveId != null || ui.openListId != null || ui.addStopOpen || ui.pocketOpen ||
+            ui.sensitiveWarn || ui.zoom || ui.phrase || ui.editingWish || ui.editingNote || ui.openDelayId != null || ui.openMoveId != null || ui.openListId != null || ui.addStopOpen || ui.pocketOpen ||
             ui.openVisitEditId != null || ui.pendingImport || ui.backupText || ui.resetConfirmFull || ui.resetConfirmTrip ||
             store.geoPrompts.some(function (p) { return p.kind === "departure-confirm"; })) return;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
@@ -12149,7 +12619,7 @@
             schemaVersion: 2, _rev: 0, _savedAt: 0,
             delays: {}, expenses: [], rate: null, manualRate: null,
             wishlist: {}, geoEnabled: false, geoVisits: {}, geoTrack: null,
-            geoPrompts: [], geoRadius: {}, skipped: {}, myPhotos: []
+            geoPrompts: [], geoRadius: {}, skipped: {}, dayOrder: {}, moveFloors: {}, customStops: [], pocket: [], stopDurations: {}, stopNotes: {}, myPhotos: []
           };
           store = Object.assign(fresh, incoming);
           saveState.failed = false;
