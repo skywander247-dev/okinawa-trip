@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.26";
+      var APP_VERSION = "v2.27";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -3114,9 +3114,7 @@
           if (!ui.filePickerOpen && !ui.myPhotoBusy && !ui.wishPhotoBusy &&
               (ui.openListId != null || ui.tab === "video" ||
                ui.tab === "settle" || ui.tab === "backup")) {
-            var y = window.scrollY;
-            render();
-            window.scrollTo(0, y);
+            renderKeepScroll();
           }
           return cache;
         });
@@ -3229,9 +3227,7 @@
           storageEstimate.at = Date.now();
           storageEstimate.loading = false;
           if (rerender && ui.tab === "backup") {
-            var y = window.scrollY;
-            render();
-            window.scrollTo(0, y);
+            renderKeepScroll();
           }
           return storageEstimate;
         }).catch(function () {
@@ -3680,14 +3676,14 @@
         if (ui.simEnabled) {
           ui.wishError = SIM_BLOCK_MSG;
           ui.wishNotice = null;
-          render();
+          renderKeepScroll();
           return;
         }
         if (!files || !files.length) {
           ui.lastUploadDiag = nowStr + " 清單選檔回傳 0 個檔案（files=0）";
           ui.wishNotice = null;
           ui.wishError = "選檔視窗已回傳，但未收到任何檔案（files=0）；請確認照片權限或改從「檔案」App 選取。";
-          render();
+          renderKeepScroll();
           return;
         }
         var brief = describeFilesBrief(files);
@@ -3695,7 +3691,7 @@
         ui.wishPhotoBusy = true;
         ui.wishError = null;
         ui.wishNotice = "已收到 " + brief + "，處理中…";
-        render();
+        renderKeepScroll();
         if (target.type === "draft") {
           var dKey = wishKey(target.stopId, target.cat);
           if (!Array.isArray(ui.wishDraftList[dKey])) ui.wishDraftList[dKey] = [];
@@ -3741,12 +3737,12 @@
               ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg) : rMsg;
               ui.lastUploadDiag += " → 讀取失敗：" + (readErrReason || "未知");
             }
-            render();
+            renderKeepScroll();
           });
           return;
         }
         var item = wishItems(target.stopId).filter(function (w) { return w.id === target.id; })[0];
-        if (!item) { ui.wishPhotoBusy = false; render(); return; }
+        if (!item) { ui.wishPhotoBusy = false; renderKeepScroll(); return; }
         var addedIds = [], putFailed = 0, readFailed2 = 0, readErrReason2 = "";
         var itemChain = Promise.resolve();
         files.forEach(function (file) {
@@ -3789,7 +3785,7 @@
             ui.wishError = ui.wishError ? (ui.wishError + " " + rMsg2) : rMsg2;
             ui.lastUploadDiag += " → 讀取失敗：" + (readErrReason2 || "未知");
           }
-          render();
+          renderKeepScroll();
         });
       }
 
@@ -4180,13 +4176,14 @@
       // render twice.
       function refreshRate(auto) {
         if (ui.simEnabled) {
-          if (!auto) { ui.moneyError = SIM_BLOCK_MSG; render(); }
+          if (!auto) { ui.moneyError = SIM_BLOCK_MSG; renderKeepScroll(); }
           return false;
         }
         if (auto && store.manualRate) return false;
         if (ui.rateRefreshing) return false;
         ui.rateRefreshing = true;
-        render();
+        var shouldPaintNow = !auto || ui.tab === "money" || ui.tab === "settle";
+        if (shouldPaintNow) renderKeepScroll();
         var chain = Promise.reject(new Error("start"));
         RATE_SOURCES.forEach(function (src) {
           chain = chain.catch(function () { return fetchRateFrom(src); });
@@ -4206,14 +4203,15 @@
           })
           .then(function () {
             ui.rateRefreshing = false;
+            if (auto && ui.tab !== "money" && ui.tab !== "settle") return;
             // The refresh runs in the background while the user may
-            // already be typing an amount/note; keep their focus and
-            // caret instead of dropping the keyboard on re-render.
+            // already be typing an amount/note; keep their focus, caret
+            // and scroll position instead of jumping on re-render.
             var ae = document.activeElement;
             var fid = ae && ae.id ? ae.id : null;
             var selStart = null, selEnd = null;
             try { selStart = ae.selectionStart; selEnd = ae.selectionEnd; } catch (e) {}
-            render();
+            renderKeepScroll();
             if (fid) {
               var el = document.getElementById(fid);
               if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
@@ -4741,9 +4739,7 @@
         return Date.parse(d + "T00:00:00+09:00") + mins * 60000;
       }
       function geoRenderKeepScroll() {
-        var y = window.scrollY || 0;
-        render();
-        window.scrollTo(0, y);
+        renderKeepScroll();
       }
       function geoUpdateStatusDom() {
         var el = document.getElementById("geo-status-text");
@@ -5316,7 +5312,7 @@
         var origEndMin = s.endMin != null ? s.endMin : s.startMin;
         var origPast = isPastDay(s.day) || (tp.inTrip && s.day === tp.today &&
           (Date.parse(s.day + "T00:00:00+09:00") + origEndMin * 60000) <= nowMs());
-        var html = '<section class="move-panel" aria-label="改期與調整順序：' + esc(s.title) + '">';
+        var html = '<section class="move-panel" data-move-panel="' + esc(s.id) + '" aria-label="改期與調整順序：' + esc(s.title) + '">';
         html += '<div class="move-panel-head"><h4>' +
           (pastRescue ? "補排這站到今天稍後或後續幾天" : "改期或調整順序") + '</h4>' +
           '<button type="button" class="visit-mini" data-move-close="1">收起 ▴</button></div>';
@@ -8050,10 +8046,73 @@
         ui.openVisitEditId = null;
         ui.visitError = null;
       }
+      var failedStopPhotos = {};
+      var pendingScrollAnchorRaf = null;
+      function cancelPendingScrollAnchor() {
+        if (pendingScrollAnchorRaf != null && window.cancelAnimationFrame) {
+          try { window.cancelAnimationFrame(pendingScrollAnchorRaf); } catch (e) {}
+          pendingScrollAnchorRaf = null;
+        }
+      }
+      function captureTopVisibleStop() {
+        if (ui.tab !== "plan" || window.scrollY < 40) return null;
+        var cards = app.querySelectorAll("[data-stop-card]");
+        var vh = window.innerHeight || 800;
+        for (var i = 0; i < cards.length; i++) {
+          var rect = cards[i].getBoundingClientRect();
+          if (rect.bottom > 16 && rect.top < vh) {
+            return { stopId: cards[i].getAttribute("data-stop-card"), top: rect.top };
+          }
+        }
+        return null;
+      }
       function renderKeepScroll() {
-        var y = window.scrollY;
+        cancelPendingScrollAnchor();
+        var y = window.scrollY || 0;
+        var anchor = captureTopVisibleStop();
         render();
+        if (anchor && anchor.stopId) {
+          var el = app.querySelector('[data-stop-card="' + anchor.stopId + '"]');
+          if (el) {
+            var nextY = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY - anchor.top));
+            window.scrollTo(0, nextY);
+            return;
+          }
+        }
         window.scrollTo(0, y);
+      }
+      function renderAnchorStop(stopId, opts) {
+        cancelPendingScrollAnchor();
+        var o = opts || {};
+        var align = o.align === "top" ? "top" : "keep";
+        var topGap = typeof o.topGap === "number" ? o.topGap : 12;
+        var y = window.scrollY || 0;
+        var prevEl = stopId ? app.querySelector('[data-stop-card="' + stopId + '"]') : null;
+        var prevTop = prevEl ? prevEl.getBoundingClientRect().top : null;
+        render();
+        var el = stopId ? app.querySelector('[data-stop-card="' + stopId + '"]') : null;
+        if (!el) { window.scrollTo(0, y); return; }
+        var vh = window.innerHeight || 800;
+        var desiredTop = align === "top"
+          ? topGap
+          : (prevTop != null && prevTop >= topGap && prevTop <= vh * 0.75 ? prevTop : topGap);
+        function applySnap() {
+          var target = stopId ? app.querySelector('[data-stop-card="' + stopId + '"]') : null;
+          if (!target) return;
+          var nextY = Math.max(0, Math.round(target.getBoundingClientRect().top + window.scrollY - desiredTop));
+          window.scrollTo(0, nextY);
+        }
+        applySnap();
+        // Verify once on next frame for iOS Safari post-layout clamping (cancelled on touch/wheel)
+        if (window.requestAnimationFrame) {
+          pendingScrollAnchorRaf = window.requestAnimationFrame(function () {
+            pendingScrollAnchorRaf = null;
+            var target = stopId ? app.querySelector('[data-stop-card="' + stopId + '"]') : null;
+            if (!target) return;
+            var curTop = target.getBoundingClientRect().top;
+            if (Math.abs(curTop - desiredTop) > 4) applySnap();
+          });
+        }
       }
       function resetTripRecords() {
         var c = resetCounts();
@@ -8193,13 +8252,14 @@
       function photoFigure(key, small) {
         var p = PHOTOS[key];
         if (!p) return "";
+        if (failedStopPhotos[key]) return "";
         var imgSrc = p.url ? p.url : ("assets/photos/" + key + ".jpg");
         var fbAttr = p.fallbackUrl ? (' data-fb="' + esc(p.fallbackUrl) + '"') : "";
         var expanded = !!ui.expandedPhotos[key + (small ? "-s" : "")];
         return '<figure class="photo' + (expanded ? " expanded" : "") + '">' +
           '<button type="button" data-photo="' + esc(key) + '" data-small="' + (small ? "1" : "") + '"' +
           ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
-          '<img src="' + esc(imgSrc) + '"' + (imgSrc.indexOf("https://upload.wikimedia.org/") === 0 ? ' crossorigin="anonymous"' : '') + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
+          '<img src="' + esc(imgSrc) + '" data-photo-key="' + esc(key) + '"' + (imgSrc.indexOf("https://upload.wikimedia.org/") === 0 ? ' crossorigin="anonymous"' : '') + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
           "</button>" +
           "<figcaption>" + esc(p.caption) + " · 照片來源：" +
           '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +
@@ -8405,7 +8465,7 @@
       }
       function renderDelayPanel(s, delay, delayFromStop) {
         var planned = s.endMin != null ? s.endMin : s.startMin;
-        var html = '<section class="delay-panel" aria-label="從' + esc(s.title) + '起延誤調整">';
+        var html = '<section class="delay-panel" data-delay-panel="' + esc(s.id) + '" aria-label="從' + esc(s.title) + '起延誤調整">';
         var thisShift = schedOf(s).shiftEnd;
         html += '<p class="small" style="margin:0">目前離開時間：<strong class="mono">' +
           (thisShift > 0 ? "延誤 +" + thisShift + " 分" : thisShift < 0 ? "提早 " + (-thisShift) + " 分" : "準時") + "</strong>";
@@ -8508,7 +8568,7 @@
         var prog = wishProgress(s.id);
         var simLock = !!ui.simEnabled;
         var simDis = simLock ? " disabled" : "";
-        var html = '<section class="wish-panel' + (simLock ? " is-sim" : "") + '" aria-label="我的清單：' + esc(s.title) + '">';
+        var html = '<section class="wish-panel' + (simLock ? " is-sim" : "") + '" data-wish-panel="' + esc(s.id) + '" aria-label="我的清單：' + esc(s.title) + '">';
         if (simLock) {
           html += '<div class="wish-sim-banner" role="status">' +
             '<span>模擬演練中：我的清單目前為唯讀，所有新增、勾選與編輯已停用（照片仍可點開放大）。</span>' +
@@ -8565,7 +8625,7 @@
                   if (photo) {
                     html += '<button type="button" class="wish-thumb-btn" data-wish-photo-zoom="' + w.id +
                       '" data-wish-photo-idx="' + pi + '" aria-label="放大照片 ' + (pi + 1) + "/" + pids.length + "：" + esc(label) + '">' +
-                      '<img src="' + esc(photoThumbUrl(photo)) + '" alt="清單照片 ' + (pi + 1) + "：" + esc(label) + '"></button>';
+                      '<img src="' + esc(photoThumbUrl(photo)) + '"' + (photo.w && photo.h ? (' width="' + photo.w + '" height="' + photo.h + '"') : "") + ' alt="清單照片 ' + (pi + 1) + "：" + esc(wishZoomTitle(w)) + '"></button>';
                   } else {
                     hasMissing = true;
                     html += '<span class="wish-thumb-ph">' +
@@ -8903,7 +8963,7 @@
           var sc = schedOf(s);
           var skipped = isSkipped(s);
           var spent = stopTotal(s.id);
-          html += '<li class="card' + (skipped ? " stop-skipped" : "") + '"><div class="stop-head"><div>';
+          html += '<li class="card' + (skipped ? " stop-skipped" : "") + '" data-stop-card="' + esc(s.id) + '"><div class="stop-head"><div>';
           var customDur = hasCustomDuration(s);
           html += '<p class="stop-time mono">' + fmt(sc.start);
           if (s.endMin != null || sc.isMoved || s.custom || customDur) html += '<span class="end"> – ' + fmt(sc.end) + "</span>";
@@ -10448,7 +10508,7 @@
           btn.addEventListener("click", function () {
             var key = btn.getAttribute("data-photo") + (btn.getAttribute("data-small") ? "-s" : "");
             ui.expandedPhotos[key] = !ui.expandedPhotos[key];
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-goto-info]").forEach(function (btn) {
@@ -10461,7 +10521,7 @@
         app.querySelectorAll("[data-zoom]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             ui.zoom = { src: btn.getAttribute("data-zoom"), title: btn.getAttribute("data-zoom-title"), big: false };
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-zoom-toggle]").forEach(function (btn) {
@@ -10491,7 +10551,7 @@
         app.querySelectorAll("[data-phrase-jp]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             ui.phrase = { jp: btn.getAttribute("data-phrase-jp"), zh: btn.getAttribute("data-phrase-zh") };
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-copy]").forEach(function (btn) {
@@ -10499,8 +10559,10 @@
             var code = btn.getAttribute("data-copy");
             copyText(code, function (ok) {
               ui.copied = ok ? code : null;
-              render();
-              if (ok) setTimeout(function () { ui.copied = null; render(); }, 1600);
+              renderKeepScroll();
+              if (ok) setTimeout(function () {
+                if (ui.copied === code) { ui.copied = null; renderKeepScroll(); }
+              }, 1600);
             });
           });
         });
@@ -10525,7 +10587,7 @@
             save();
           }
           if (stop && ui.openDelayId === stop.id) openDelay(stop);
-          render();
+          renderKeepScroll();
         }
         app.querySelectorAll("[data-plan-notice-close]").forEach(function (btn) {
           btn.addEventListener("click", function () { ui.planNotice = null; renderKeepScroll(); });
@@ -10533,15 +10595,18 @@
         app.querySelectorAll("[data-move-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var sid = btn.getAttribute("data-move-toggle");
-            ui.openMoveId = ui.openMoveId === sid ? null : sid;
-            if (ui.openMoveId) { ui.openDelayId = null; ui.openListId = null; }
-            renderKeepScroll();
+            var opening = ui.openMoveId !== sid;
+            ui.openMoveId = opening ? sid : null;
+            if (opening) { ui.openDelayId = null; ui.openListId = null; }
+            renderAnchorStop(sid, { align: opening ? "top" : "keep" });
           });
         });
         app.querySelectorAll("[data-move-close]").forEach(function (btn) {
           btn.addEventListener("click", function () {
+            var prevSid = ui.openMoveId;
             ui.openMoveId = null;
-            renderKeepScroll();
+            if (prevSid) renderAnchorStop(prevSid, { align: "keep" });
+            else renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-move-day]").forEach(function (btn) {
@@ -10793,12 +10858,17 @@
         app.querySelectorAll("[data-delay-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var sid = btn.getAttribute("data-delay-toggle");
-            if (ui.openDelayId === sid) ui.openDelayId = null;
+            var opening = ui.openDelayId !== sid;
+            if (!opening) ui.openDelayId = null;
             else {
               var stop = stopById(sid);
-              if (stop) openDelay(stop);
+              if (stop) {
+                ui.openMoveId = null;
+                ui.openListId = null;
+                openDelay(stop);
+              }
             }
-            render();
+            renderAnchorStop(sid, { align: opening ? "top" : "keep" });
           });
         });
         app.querySelectorAll("[data-delay-quick]").forEach(function (btn) {
@@ -10975,7 +11045,7 @@
           btn.addEventListener("click", function () {
             ui.openVisitEditId = null;
             ui.visitError = null;
-            render();
+            renderKeepScroll();
           });
         });
         // ---- per-stop wishlist （我的清單） ----
@@ -11165,13 +11235,15 @@
         app.querySelectorAll("[data-list-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var id = btn.getAttribute("data-list-toggle");
-            ui.openListId = ui.openListId === id ? null : id;
+            var opening = ui.openListId !== id;
+            ui.openListId = opening ? id : null;
+            if (opening) { ui.openDelayId = null; ui.openMoveId = null; }
             ui.editingWish = null;
             ui.editingNote = null;
             ui.wishNotice = null;
             ui.wishError = null;
-            if (ui.openListId != null && !wishPhotoLoadOk) loadWishPhotos();
-            renderKeepScroll();
+            if (opening && !wishPhotoLoadOk) loadWishPhotos();
+            renderAnchorStop(id, { align: opening ? "top" : "keep" });
           });
         });
         function wishListFor(stopId) {
@@ -11180,7 +11252,7 @@
           return store.wishlist[key];
         }
         function addWish(catKey) {
-          if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+          if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
           if (ui.openListId == null || ui.wishPhotoBusy) return;
           var stopId = ui.openListId;
           var key = wishKey(stopId, catKey);
@@ -11237,7 +11309,7 @@
             ui.wishPhotoBusy = true;
             ui.wishNotice = "照片儲存中…";
             ui.wishError = null;
-            render();
+            renderKeepScroll();
             var savedIds = [];
             var chain = Promise.resolve();
             drafts.forEach(function (d) {
@@ -11256,7 +11328,7 @@
               ui.wishPhotoBusy = false;
               ui.wishNotice = null;
               ui.wishError = "照片存不進這支手機的大容量區（空間可能不足），項目尚未加入、照片草稿還在。請到「管理」分頁看儲存容量，先匯出完整備份 ZIP 或刪掉不需要的照片，再按「新增」。";
-              render();
+              renderKeepScroll();
             });
           }, '[data-wish-input="' + catKey + '"]');
         }
@@ -11492,13 +11564,13 @@
               markFilePickerOpen(false);
               ui.wishPhotoBusy = false;
               ui.wishError = "選檔處理發生例外：" + ((err && err.message) || String(err));
-              render();
+              renderKeepScroll();
             }
           });
         });
         app.querySelectorAll("[data-wish-draft-remove-one]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var rmKey = wishKey(ui.openListId, btn.getAttribute("data-wish-draft-remove-one"));
             var idx = Number(btn.getAttribute("data-draft-idx"));
             var arr = ui.wishDraftList[rmKey] || [];
@@ -11506,12 +11578,12 @@
             ui.wishDraftList[rmKey] = arr;
             if (removed && removed.id && !referencedPhotoIds()[removed.id]) wishPhotoDelete(removed.id);
             ui.wishNotice = arr.length ? ("已移除 1 張，還剩 " + arr.length + " 張已選照片。") : null;
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-draft-remove]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var rmKey = wishKey(ui.openListId, btn.getAttribute("data-wish-draft-remove"));
             var arr = ui.wishDraftList[rmKey] || [];
             ui.wishDraftList[rmKey] = [];
@@ -11520,7 +11592,7 @@
               if (d && d.id && !refs[d.id]) wishPhotoDelete(d.id);
             });
             ui.wishNotice = null;
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-item-file]").forEach(function (input) {
@@ -11539,13 +11611,13 @@
               markFilePickerOpen(false);
               ui.wishPhotoBusy = false;
               ui.wishError = "選檔處理發生例外：" + ((err && err.message) || String(err));
-              render();
+              renderKeepScroll();
             }
           });
         });
         app.querySelectorAll("[data-wish-photo-remove-one]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var id = Number(btn.getAttribute("data-wish-photo-remove-one"));
             var pid = btn.getAttribute("data-photo-id");
             var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
@@ -11563,14 +11635,14 @@
             }
             save();
             wishPhotoDelete(pid);
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-photo-retry]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             ui.wishError = null;
-            loadWishPhotos(true).then(function () { render(); });
-            render();
+            loadWishPhotos(true).then(function () { renderKeepScroll(); });
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-photo-zoom]").forEach(function (btn) {
@@ -12551,18 +12623,32 @@
           renderKeepScroll();
         }
       }
+      app.addEventListener("error", function (ev) {
+        var t = ev && ev.target;
+        if (!t || t.tagName !== "IMG") return;
+        var pk = t.getAttribute("data-photo-key");
+        if (!pk) return;
+        if (t.dataset && t.dataset.fb && t.src !== t.dataset.fb) return;
+        failedStopPhotos[pk] = true;
+      }, true);
+      window.addEventListener("touchstart", cancelPendingScrollAnchor, { passive: true });
+      window.addEventListener("wheel", cancelPendingScrollAnchor, { passive: true });
       setInterval(function () {
         var ae = document.activeElement;
-        if (ui.tab === "map") return; // never rebuild the map under the user; sim clock ticks here
         if (document.visibilityState && document.visibilityState !== "visible") return;
+        // Only rebuild on views with live ticking clocks/countdowns (現在 tab,
+        // or 行程 tab during active trip today / simulation). Never tear down
+        // static browsing pages every 30s (eliminates idle iOS scroll drift).
+        var tpTick = tripPhase();
+        var needsLiveTick = (ui.tab === "now") ||
+          (ui.tab === "plan" && (ui.simEnabled || (tpTick.inTrip && ui.day === tpTick.today)));
+        if (!needsLiveTick) return;
         if (ui.filePickerOpen || ui.myPhotoBusy || ui.wishPhotoBusy ||
             ui.sensitiveWarn || ui.zoom || ui.phrase || ui.editingWish || ui.editingNote || ui.openDelayId != null || ui.openMoveId != null || ui.openListId != null || ui.addStopOpen || ui.pocketOpen ||
             ui.openVisitEditId != null || ui.pendingImport || ui.backupText || ui.resetConfirmFull || ui.resetConfirmTrip ||
             store.geoPrompts.some(function (p) { return p.kind === "departure-confirm"; })) return;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
-        var y = window.scrollY;
-        render();
-        window.scrollTo(0, y);
+        renderKeepScroll();
       }, 30000);
       // Geolocation dwell/exit timers also advance while standing still
       // (watchPosition may not fire without movement), using the last fix
@@ -12626,9 +12712,7 @@
           saveState.at = Date.now();
           storageOk = true;
           loadWishPhotos(true);
-          var y = window.scrollY;
-          render();
-          window.scrollTo(0, y);
+          renderKeepScroll();
         } catch (err) {}
       });
       window.addEventListener("focus", syncRealDate);

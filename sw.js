@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.26 (Full 6-day / cross-tab multi-line text UX: wishlists, stop notes, pocket, map detail, expense notes & backup sync) — Root Service Worker
-var CACHE = "okinawa-github-v2.26";
+// Okinawa Trip Assistant v2.27 (Viewport scroll stability, top-aligned stop anchoring on 我的清單/抽屜 open & zero idle drift) — Root Service Worker
+var CACHE = "okinawa-github-v2.27";
 var CORE = [
   "./",
   "./index.html",
