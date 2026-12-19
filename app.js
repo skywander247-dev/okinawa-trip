@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.23.2";
+      var APP_VERSION = "v2.24";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -60,6 +60,8 @@
         { key: "buy", label: "想買・收集", hint: "例如：御朱印、限定紀念品" },
         { key: "special", label: "特別事項", hint: "例如：其他想記的事" }
       ];
+      var WISH_TEXT_MAX = 1000;
+      var WISH_DRAFT_MAX = 5000;
       var LS_KEY = "okinawa-github-v1";
 
       // ---- sunrise/sunset (computed) & tides (JMA prediction, fetched 2026-12-14) ----
@@ -588,7 +590,7 @@
                 return {
                   id: cleanId(w.id, 100000 + i),
                   cat: WISH_CATS.some(function (c) { return c.key === w.cat; }) ? w.cat : "special",
-                  text: typeof w.text === "string" ? w.text.slice(0, 200) : "",
+                  text: typeof w.text === "string" ? w.text.slice(0, WISH_TEXT_MAX) : "",
                   done: !!w.done,
                   photoIds: pids,
                   photoId: pids[0] || null
@@ -1003,6 +1005,7 @@
         wishError: null,
         wishPhotoBusy: false,
         editingWish: null,
+        wishExpanded: {},
         wheelMin: 0,
         clockHour: 0,
         clockMin: 0,
@@ -1092,7 +1095,7 @@
         try {
           var wish = {};
           Object.keys(ui.wishInputs || {}).forEach(function (k) {
-            if (ui.wishInputs[k]) wish[k] = String(ui.wishInputs[k]).slice(0, 200);
+            if (ui.wishInputs[k]) wish[k] = String(ui.wishInputs[k]).slice(0, WISH_DRAFT_MAX);
           });
           window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
             wishInputs: wish,
@@ -1115,7 +1118,7 @@
           if (d.wishInputs && typeof d.wishInputs === "object")
             Object.keys(d.wishInputs).forEach(function (k) {
               if (typeof d.wishInputs[k] === "string" && d.wishInputs[k])
-                ui.wishInputs[k] = d.wishInputs[k].slice(0, 200);
+                ui.wishInputs[k] = d.wishInputs[k].slice(0, WISH_DRAFT_MAX);
             });
           if (typeof d.expAmount === "string") ui.expAmount = d.expAmount.slice(0, 12);
           if (typeof d.expNote === "string") ui.expNote = d.expNote.slice(0, 500);
@@ -2348,6 +2351,127 @@
         return c ? c.label : key;
       }
       function wishItemLabel(w) { return (w && w.text) ? w.text : "（只有照片）"; }
+      function wishZoomTitle(item) {
+        var firstLine = wishItemLabel(item).split(/\r?\n/)[0].trim();
+        return firstLine.length > 24 ? firstLine.slice(0, 24) + "…" : firstLine;
+      }
+      function wishCountMeta(rawText) {
+        var len = String(rawText == null ? "" : rawText).trim().length;
+        var cls = "wish-char-count" + (len > WISH_TEXT_MAX ? " is-over" : len >= 850 ? " is-near" : "");
+        var text = len + " / " + WISH_TEXT_MAX + " 字";
+        if (len > WISH_TEXT_MAX) text += "（超過 " + (len - WISH_TEXT_MAX) + " 字）";
+        return { len: len, cls: cls, text: text, over: len > WISH_TEXT_MAX };
+      }
+      function resizeWishTextarea(ta) {
+        if (!ta) return;
+        ta.style.height = "auto";
+        var next = Math.min(180, Math.max(68, ta.scrollHeight || 68));
+        ta.style.height = next + "px";
+      }
+      function syncWishEditViewport() {
+        var backdrop = document.querySelector(".wish-edit-backdrop");
+        if (!backdrop) return;
+        var vv = window.visualViewport;
+        if (vv) {
+          backdrop.style.setProperty("--vvh", Math.max(200, Math.round(vv.height)) + "px");
+          backdrop.style.setProperty("--vvtop", Math.max(0, Math.round(vv.offsetTop)) + "px");
+        } else {
+          backdrop.style.removeProperty("--vvh");
+          backdrop.style.removeProperty("--vvtop");
+        }
+      }
+      function syncWishTextClamps() {
+        if (ui.tab !== "plan" || ui.openListId == null) return;
+        app.querySelectorAll("[data-wish-text]").forEach(function (el) {
+          var id = el.getAttribute("data-wish-text");
+          var btn = app.querySelector('[data-wish-expand="' + id + '"]');
+          if (!btn) return;
+          var metaRow = btn.closest ? btn.closest(".wish-item-meta") : null;
+          var expanded = !!ui.wishExpanded[id];
+          var cs = window.getComputedStyle(el);
+          var lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.55) || 24;
+          var threshold = lh * 3 + 4;
+          var overflows;
+          if (expanded) {
+            el.classList.remove("is-clamped");
+            var fullH = el.getBoundingClientRect().height;
+            overflows = fullH > threshold;
+            if (!overflows) delete ui.wishExpanded[id];
+            btn.hidden = !overflows;
+            btn.textContent = "收起 ▴";
+            btn.setAttribute("aria-expanded", "true");
+          } else {
+            el.classList.add("is-clamped");
+            var clampedH = el.getBoundingClientRect().height;
+            el.classList.remove("is-clamped");
+            var natH = el.getBoundingClientRect().height;
+            el.classList.add("is-clamped");
+            overflows = (natH > clampedH + 2) || (natH > threshold);
+            btn.hidden = !overflows;
+            btn.textContent = "展開全文 ▾";
+            btn.setAttribute("aria-expanded", "false");
+          }
+          if (metaRow) {
+            var hasBadge = !!metaRow.querySelector(".wish-photo-count");
+            metaRow.hidden = (!overflows && !hasBadge);
+          }
+        });
+      }
+      function renderWishEditModal() {
+        var ew = ui.editingWish;
+        if (!ew || ui.simEnabled) return "";
+        var stopId = ew.stopId || ui.openListId;
+        var item = wishItems(stopId).filter(function (w) { return w.id === ew.id; })[0];
+        if (!item) return "";
+        var pids = wishPhotoIdsOf(item);
+        var cm = wishCountMeta(ew.text);
+        var errText = ew.err || (cm.over ? ("已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + cm.len + " 字），請刪減 " + (cm.len - WISH_TEXT_MAX) + " 字後再儲存。") : "");
+        var catLbl = wishCatLabel(ew.cat || item.cat);
+        var html = '<div class="wish-edit-backdrop" data-wish-edit-backdrop="1">';
+        html += '<div class="wish-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="wish-edit-title">';
+        html += '<div class="wish-edit-head">' +
+          '<div class="wish-edit-head-text">' +
+          '<h2 id="wish-edit-title">編輯「' + esc(catLbl) + '」文字</h2>' +
+          '<span id="wish-edit-count" class="' + cm.cls + '" aria-live="polite">' + esc(cm.text) + '</span>' +
+          '</div>' +
+          '<button type="button" class="map-detail-close" data-wish-cancel="1" aria-label="關閉編輯視窗">✕</button>' +
+          '</div>';
+        if (pids.length) {
+          html += '<div class="wish-edit-refs">' +
+            '<span class="tiny dim" style="font-weight:700;flex-shrink:0">參考照片</span>' +
+            '<div class="wish-edit-ref-list">';
+          pids.forEach(function (pid, pi) {
+            var ph = wishPhotoCache[pid];
+            if (ph) {
+              html += '<button type="button" class="wish-edit-ref-btn" data-wish-photo-zoom="' + item.id +
+                '" data-wish-stop-id="' + esc(stopId) + '" data-wish-photo-idx="' + pi +
+                '" aria-label="預覽參考照片 ' + (pi + 1) + "/" + pids.length + '">' +
+                '<img src="' + esc(photoThumbUrl(ph)) + '" alt="參考照片 ' + (pi + 1) + '"></button>';
+            } else {
+              html += '<span class="wish-edit-ref-ph">缺圖</span>';
+            }
+          });
+          html += '</div></div>';
+        }
+        html += '<textarea class="input wish-edit-textarea" id="wish-edit-input" ' +
+          'placeholder="' + (pids.length ? "文字可留空，只留照片；可按 Enter 換行分段" : "輸入清單文字；可按 Enter 換行分段") + '" ' +
+          'aria-label="編輯清單文字">' + esc(ew.text) + '</textarea>';
+        html += '<p id="wish-edit-err" class="wish-error wish-edit-err" role="alert"' +
+          (errText ? "" : " hidden") + '>' + (errText ? ("⚠ " + esc(errText)) : "") + '</p>';
+        html += '<div id="wish-edit-discard" class="wish-edit-discard" role="alert"' +
+          (ew.confirmDiscard ? "" : " hidden") + '>' +
+          '<span>尚未儲存變更，要放棄這次修改嗎？</span>' +
+          '<div class="wish-edit-discard-btns">' +
+          '<button type="button" class="wish-mini" data-wish-discard-keep="1">繼續編輯</button>' +
+          '<button type="button" class="wish-mini danger" data-wish-discard-yes="1">放棄修改</button>' +
+          '</div></div>';
+        html += '<div class="wish-edit-foot">' +
+          '<button type="button" class="btn" data-wish-cancel="1">取消</button>' +
+          '<button type="button" class="btn primary" data-wish-save="1"' + (cm.over ? " disabled" : "") + '>儲存</button>' +
+          '</div>';
+        html += '</div></div>';
+        return html;
+      }
       function wishPhotoIdsOf(w) {
         if (!w || typeof w !== "object") return [];
         var out = [], seen = {};
@@ -4224,7 +4348,7 @@
           var zIdx = zGal ? Math.max(0, Math.min(zGal.length - 1, ui.zoom.idx || 0)) : 0;
           var zTitle = zGal ? (ui.zoom.title + "（" + (zIdx + 1) + "/" + zGal.length + "）") : ui.zoom.title;
           var zSrc = zGal ? zGal[zIdx] : ui.zoom.src;
-          html += '<div class="overlay" role="dialog" aria-modal="true" aria-label="' + esc(zTitle) + '">' +
+          html += '<div class="overlay zoom-on-top" role="dialog" aria-modal="true" aria-label="' + esc(zTitle) + '">' +
             '<div class="overlay-bar"><span class="t">' + esc(zTitle) + "</span>" +
             '<span><button type="button" data-zoom-toggle="1">' + (ui.zoom.big ? "縮小" : "再放大") + "</button> " +
             '<button type="button" data-overlay-close="1">關閉 ✕</button></span></div>' +
@@ -4235,6 +4359,9 @@
                 '<button type="button" data-zoom-step="1">下一張 ›</button></div>'
               : "") +
             '<p class="lb-hint">可上下左右滑動看細節；按「再放大」看得更清楚。</p></div>';
+        }
+        if (ui.editingWish) {
+          html += renderWishEditModal();
         }
         if (ui.sensitiveWarn && ui.sensitiveWarn.length) {
           html += '<div class="sensitive-backdrop"><div class="sensitive-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sensitive-title" aria-describedby="sensitive-desc">';
@@ -8087,6 +8214,11 @@
         app.innerHTML = html;
         bindEvents(stops);
         if (ui.tab === "map") mountDayMap(stops);
+        if (ui.tab === "plan" && ui.openListId != null) {
+          syncWishTextClamps();
+          app.querySelectorAll(".wish-add-ta").forEach(resizeWishTextarea);
+        }
+        if (ui.editingWish) syncWishEditViewport();
         scheduleReview();
       }
 
@@ -8094,6 +8226,7 @@
       // Entering 備份 silently re-requests storage protection and
       // refreshes the capacity estimate; no manual button needed.
       function enterTabHooks() {
+        if (ui.tab !== "plan" && ui.editingWish) ui.editingWish = null;
         if (ui.tab === "backup") {
           requestPersistentStorage();
           refreshStorageEstimate(true);
@@ -8264,21 +8397,21 @@
               var pids = wishPhotoIdsOf(w);
               var hasMissing = false;
               html += '<li class="wish-card-item">';
-              // 1. 單一文字標題（同一筆項目統整旗下所有照片）
-              var editing = ui.editingWish && ui.editingWish.id === w.id;
-              if (editing) {
-                html += '<span class="wish-edit"><input class="input" id="wish-edit-input" maxlength="200" ' +
-                  'placeholder="' + (pids.length ? "文字可留空，只留照片" : "") + '" ' +
-                  'aria-label="編輯清單項目" value="' + esc(ui.editingWish.text) + '">' +
-                  '<button type="button" class="wish-mini" data-wish-save="1">儲存</button>' +
-                  '<button type="button" class="wish-mini" data-wish-cancel="1">取消</button></span>';
-              } else {
-                html += '<label><input type="checkbox" data-wish-check="' + esc(w.id) + '"' +
-                  (w.done ? " checked" : "") + simDis + ' aria-label="標記完成：' + esc(label) + '">' +
-                  '<span' + (w.done ? ' class="done-text"' : "") + ">" + esc(label) +
-                  (pids.length > 1 ? ' <span class="wish-photo-count">' + pids.length + ' 張照片</span>' : "") +
-                  "</span></label>";
-              }
+              // 1. 單一文字標題（支援換行、超過 3 行自動折疊＋獨立「展開全文」鈕；編輯改由專注彈窗處理）
+              var isExp = !!ui.wishExpanded[String(w.id)];
+              var chkId = "wish-chk-" + esc(w.id);
+              html += '<div class="wish-item-row">' +
+                '<input type="checkbox" id="' + chkId + '" data-wish-check="' + esc(w.id) + '"' +
+                (w.done ? " checked" : "") + simDis + ' aria-label="標記完成：' + esc(wishZoomTitle(w)) + '">' +
+                '<div class="wish-item-body">' +
+                '<label for="' + chkId + '" class="wish-item-text-wrap">' +
+                '<span class="wish-item-text' + (isExp ? "" : " is-clamped") + (w.done ? " done-text" : "") +
+                '" data-wish-text="' + esc(w.id) + '">' + esc(label) + '</span></label>' +
+                '<div class="wish-item-meta"' + (pids.length > 1 ? "" : " hidden") + '>' +
+                '<button type="button" class="wish-expand-btn" data-wish-expand="' + esc(w.id) +
+                '" aria-expanded="' + isExp + '" hidden>' + (isExp ? "收起 ▴" : "展開全文 ▾") + '</button>' +
+                (pids.length > 1 ? '<span class="wish-photo-count">' + pids.length + ' 張照片</span>' : "") +
+                '</div></div></div>';
               // 2. 照片整齊網格排列（單張自適應、多張並排方格，每張右上角獨立 ✕ 移除、點擊可放大切換）
               if (pids.length) {
                 html += '<div class="wish-thumb-grid' + (pids.length === 1 ? " single" : "") + '">';
@@ -8296,10 +8429,8 @@
                         : wishPhotoLoadState === "error" ? "照片讀取失敗" : "照片載入中…") +
                       "</span>";
                   }
-                  if (!editing) {
-                    html += '<button type="button" class="wish-draft-x" data-wish-photo-remove-one="' + w.id +
-                      '" data-photo-id="' + esc(pid) + '"' + simDis + ' aria-label="移除這張照片：' + esc(label) + '">✕</button>';
-                  }
+                  html += '<button type="button" class="wish-draft-x" data-wish-photo-remove-one="' + w.id +
+                      '" data-photo-id="' + esc(pid) + '"' + simDis + ' aria-label="移除這張照片：' + esc(wishZoomTitle(w)) + '">✕</button>';
                   html += "</div>";
                 });
                 html += "</div>";
@@ -8312,8 +8443,7 @@
                 }
               }
               // 3. 單一精簡操作列（整個項目共用一組按鈕）
-              if (!editing) {
-                html += '<span class="wish-actions">' +
+              html += '<span class="wish-actions">' +
                   (simLock
                     ? '<button type="button" class="wish-mini wish-photo-btn" disabled aria-label="模擬中已停用加照片">+ 加照片</button>'
                     : '<span class="wish-mini wish-photo-btn file-btn' + (ui.wishPhotoBusy ? " disabled" : "") + '">+ 加照片' +
@@ -8323,8 +8453,7 @@
                   '<button type="button" class="wish-mini" data-wish-edit="' + w.id + '"' + simDis +
                   ' aria-label="編輯：' + esc(label) + '">編輯</button>' +
                   '<button type="button" class="wish-mini danger" data-wish-del="' + w.id + '"' + simDis +
-                  ' aria-label="刪除整個項目：' + esc(label) + '">刪除</button></span>';
-              }
+                  ' aria-label="刪除整個項目：' + esc(wishZoomTitle(w)) + '">刪除</button></span>';
               html += "</li>";
             });
             html += "</ul>";
@@ -8352,9 +8481,14 @@
               ' aria-label="移除全部已選照片：' + esc(cat.label) + '">' +
               (drafts.length > 1 ? '全部移除' : '移除') + '</button></span></div>';
           }
-          html += '<div class="wish-add"><input class="input" data-wish-input="' + cat.key + '"' + simDis +
-            ' maxlength="200" placeholder="' + esc(simLock ? "模擬中唯讀，結束模擬後可輸入" : cat.hint) + '" aria-label="新增' + esc(cat.label) +
-            '項目：' + esc(s.title) + '" value="' + esc(ui.wishInputs[wishKey(s.id, cat.key)] || "") + '">' +
+          var addVal = ui.wishInputs[wishKey(s.id, cat.key)] || "";
+          var addCm = wishCountMeta(addVal);
+          var addOverMsg = addCm.over ? ("已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + addCm.len + " 字），請刪減 " + (addCm.len - WISH_TEXT_MAX) + " 字後再新增。") : "";
+          html += '<div class="wish-add">' +
+            '<textarea class="input wish-add-ta" rows="2" data-wish-input="' + cat.key + '"' + simDis +
+            ' placeholder="' + esc(simLock ? "模擬中唯讀，結束模擬後可輸入" : (cat.hint + "（可換行，最多 " + WISH_TEXT_MAX + " 字）")) +
+            '" aria-label="新增' + esc(cat.label) + '項目：' + esc(s.title) + '">' + esc(addVal) + '</textarea>' +
+            '<div class="wish-add-bar"><div class="wish-add-btns">' +
             (drafts.length ? "" :
               (simLock
                 ? '<button type="button" class="btn wish-photo-btn" disabled aria-label="模擬中已停用加照片">加照片</button>'
@@ -8362,9 +8496,14 @@
                   '<input type="file" class="file-input-overlay" accept="image/*" multiple ' +
                   'data-wish-draft-file="' + cat.key + '" data-stop-id="' + esc(s.id) + '" aria-label="為' + esc(cat.label) + '項目加照片"' +
                   (ui.wishPhotoBusy ? " disabled" : "") + "></span>")) +
-            '<button type="button" class="btn primary" data-wish-add="' + cat.key + '"' + simDis +
+            '<button type="button" class="btn primary" data-wish-add="' + cat.key + '"' +
+            ((simLock || addCm.over) ? " disabled" : "") +
             ' aria-label="新增' + esc(cat.label) + '項目">' +
-            (drafts.length > 1 ? ('新增 (' + drafts.length + '張)') : '新增') + '</button></div>';
+            (drafts.length > 1 ? ('新增 (' + drafts.length + '張)') : '新增') + '</button></div>' +
+            '<span class="' + addCm.cls + '" data-wish-count="' + cat.key + '"' +
+            (addCm.len > 0 ? "" : " hidden") + '>' + esc(addCm.text) + '</span></div>' +
+            '<p class="wish-error wish-add-err" data-wish-add-err="' + cat.key + '" role="alert"' +
+            (addOverMsg ? "" : " hidden") + '>' + (addOverMsg ? ("⚠ " + esc(addOverMsg)) : "") + '</p></div>';
           html += "</div>";
         });
         html += "</section>";
@@ -10078,7 +10217,7 @@
         app.querySelectorAll("[data-zoom-toggle]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             if (ui.zoom) ui.zoom.big = !ui.zoom.big;
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-zoom-step]").forEach(function (btn) {
@@ -10089,14 +10228,14 @@
             ui.zoom.idx = ((ui.zoom.idx || 0) + delta + len) % len;
             ui.zoom.src = ui.zoom.gallery[ui.zoom.idx];
             ui.zoom.big = false;
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-overlay-close]").forEach(function (el) {
           el.addEventListener("click", function () {
             ui.zoom = null;
             ui.phrase = null;
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-phrase-jp]").forEach(function (btn) {
@@ -10601,13 +10740,20 @@
           if (ui.openListId == null || ui.wishPhotoBusy) return;
           var stopId = ui.openListId;
           var key = wishKey(stopId, catKey);
-          var text = (ui.wishInputs[key] || "").trim().slice(0, 200);
+          var text = (ui.wishInputs[key] || "").trim();
           var drafts = (ui.wishDraftList[key] || []).slice();
+          if (text.length > WISH_TEXT_MAX) {
+            ui.wishError = "「" + wishCatLabel(catKey) + "」文字已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + text.length + " 字），請刪減 " + (text.length - WISH_TEXT_MAX) + " 字後再按「新增」。";
+            renderKeepScroll();
+            var elOver = app.querySelector('[data-wish-input="' + catKey + '"]');
+            if (elOver) { try { elOver.focus({ preventScroll: true }); } catch (e) { elOver.focus(); } }
+            return;
+          }
           if (!text && !drafts.length) {
             ui.wishError = "請輸入文字，或先按「加照片」選照片（可一次選多張，只放照片也可以）。";
-            render();
+            renderKeepScroll();
             var el = app.querySelector('[data-wish-input="' + catKey + '"]');
-            if (el) el.focus();
+            if (el) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
             return;
           }
           function finishMany(photoIds) {
@@ -10632,9 +10778,9 @@
                     ? "已加入清單並儲存（含照片，點照片可放大）。"
                     : "已加入清單並儲存。")
               : null;
-            render();
+            renderKeepScroll();
             var next = app.querySelector('[data-wish-input="' + catKey + '"]');
-            if (next && text) next.focus();
+            if (next && text) { try { next.focus({ preventScroll: true }); } catch (e) { next.focus(); } }
             return savedOk;
           }
           guardSensitive(text, function () {
@@ -10677,9 +10823,29 @@
             if (ui.simEnabled) return;
             ui.wishInputs[wishKey(panelStopId, catKey)] = input.value;
             saveDrafts();
+            resizeWishTextarea(input);
+            var cm = wishCountMeta(input.value);
+            var cntEl = app.querySelector('[data-wish-count="' + catKey + '"]');
+            if (cntEl) {
+              cntEl.className = cm.cls;
+              cntEl.textContent = cm.text;
+              cntEl.hidden = cm.len === 0;
+            }
+            var errEl = app.querySelector('[data-wish-add-err="' + catKey + '"]');
+            if (errEl) {
+              if (cm.over) {
+                errEl.textContent = "⚠ 已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + cm.len + " 字），請刪減 " + (cm.len - WISH_TEXT_MAX) + " 字後再新增。";
+                errEl.hidden = false;
+              } else {
+                errEl.textContent = "";
+                errEl.hidden = true;
+              }
+            }
+            var addBtn = app.querySelector('[data-wish-add="' + catKey + '"]');
+            if (addBtn) addBtn.disabled = cm.over;
           });
           input.addEventListener("keydown", function (e) {
-            if (e.key === "Enter") {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
               e.preventDefault();
               if (ui.simEnabled) return;
               ui.wishInputs[wishKey(panelStopId, catKey)] = input.value;
@@ -10687,78 +10853,179 @@
             }
           });
         });
+        app.querySelectorAll("[data-wish-expand]").forEach(function (btn) {
+          btn.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var id = btn.getAttribute("data-wish-expand");
+            var next = !ui.wishExpanded[id];
+            if (next) ui.wishExpanded[id] = true;
+            else delete ui.wishExpanded[id];
+            var el = app.querySelector('[data-wish-text="' + id + '"]');
+            if (el) el.classList.toggle("is-clamped", !next);
+            btn.textContent = next ? "收起 ▴" : "展開全文 ▾";
+            btn.setAttribute("aria-expanded", String(next));
+          });
+        });
         app.querySelectorAll("[data-wish-add]").forEach(function (btn) {
           btn.addEventListener("click", function () { addWish(btn.getAttribute("data-wish-add")); });
         });
         app.querySelectorAll("[data-wish-check]").forEach(function (box) {
           box.addEventListener("change", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var id = Number(box.getAttribute("data-wish-check"));
             wishItems(ui.openListId).forEach(function (w) { if (w.id === id) w.done = box.checked; });
             save();
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-del]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var id = Number(btn.getAttribute("data-wish-del"));
             var doomed = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
             store.wishlist[String(ui.openListId)] =
               wishItems(ui.openListId).filter(function (w) { return w.id !== id; });
             if (ui.editingWish && ui.editingWish.id === id) ui.editingWish = null;
+            delete ui.wishExpanded[String(id)];
             save();
             if (doomed) wishPhotoIdsOf(doomed).forEach(function (pid) { wishPhotoDelete(pid); });
-            render();
+            renderKeepScroll();
           });
         });
         app.querySelectorAll("[data-wish-edit]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
             var id = Number(btn.getAttribute("data-wish-edit"));
-            var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            var stopId = String(ui.openListId);
+            var item = wishItems(stopId).filter(function (w) { return w.id === id; })[0];
             if (!item) return;
-            ui.editingWish = { id: id, text: item.text };
-            render();
+            ui.editingWish = {
+              id: id,
+              stopId: stopId,
+              cat: item.cat,
+              origText: item.text || "",
+              text: item.text || "",
+              confirmDiscard: false,
+              err: null
+            };
+            renderKeepScroll();
+            syncWishEditViewport();
             var el = document.getElementById("wish-edit-input");
-            if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} }
+            if (el) {
+              el.scrollTop = 0;
+              try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+            }
           });
         });
+        function syncWishEditModalStatus() {
+          var ew = ui.editingWish;
+          if (!ew) return;
+          var cm = wishCountMeta(ew.text);
+          var cntEl = document.getElementById("wish-edit-count");
+          if (cntEl) {
+            cntEl.className = cm.cls;
+            cntEl.textContent = cm.text;
+          }
+          var errText = ew.err || (cm.over ? ("已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + cm.len + " 字），請刪減 " + (cm.len - WISH_TEXT_MAX) + " 字後再儲存。") : "");
+          var errEl = document.getElementById("wish-edit-err");
+          if (errEl) {
+            errEl.textContent = errText ? ("⚠ " + errText) : "";
+            errEl.hidden = !errText;
+          }
+          var discEl = document.getElementById("wish-edit-discard");
+          if (discEl) discEl.hidden = !ew.confirmDiscard;
+          var saveBtn = app.querySelector("[data-wish-save]");
+          if (saveBtn) saveBtn.disabled = cm.over;
+        }
+        function requestCloseWishEdit() {
+          var ew = ui.editingWish;
+          if (!ew) return;
+          var inp = document.getElementById("wish-edit-input");
+          if (inp) ew.text = inp.value;
+          if (ew.text !== ew.origText) {
+            ew.confirmDiscard = true;
+            syncWishEditModalStatus();
+            var keepBtn = app.querySelector("[data-wish-discard-keep]");
+            if (keepBtn) { try { keepBtn.focus({ preventScroll: true }); } catch (e) { keepBtn.focus(); } }
+            return;
+          }
+          ui.editingWish = null;
+          renderKeepScroll();
+        }
+        var wishEditBackdrop = app.querySelector("[data-wish-edit-backdrop]");
+        if (wishEditBackdrop) {
+          wishEditBackdrop.addEventListener("click", function (ev) {
+            if (ev.target === wishEditBackdrop) requestCloseWishEdit();
+          });
+        }
         var wishEditInput = document.getElementById("wish-edit-input");
         if (wishEditInput) {
           wishEditInput.addEventListener("input", function () {
-            if (ui.editingWish) ui.editingWish.text = wishEditInput.value;
+            if (!ui.editingWish) return;
+            ui.editingWish.text = wishEditInput.value;
+            ui.editingWish.err = null;
+            if (ui.editingWish.confirmDiscard) ui.editingWish.confirmDiscard = false;
+            syncWishEditModalStatus();
           });
           wishEditInput.addEventListener("keydown", function (e) {
-            if (e.key === "Enter") {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
               e.preventDefault();
               var saveBtn = app.querySelector("[data-wish-save]");
-              if (saveBtn) saveBtn.click();
+              if (saveBtn && !saveBtn.disabled) saveBtn.click();
             }
           });
         }
         app.querySelectorAll("[data-wish-save]").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; render(); return; }
-            if (!ui.editingWish) return;
-            var text = ui.editingWish.text.trim().slice(0, 200);
-            var id = ui.editingWish.id;
-            var target = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            if (ui.simEnabled) { ui.wishError = SIM_BLOCK_MSG; ui.wishNotice = null; renderKeepScroll(); return; }
+            var ew = ui.editingWish;
+            if (!ew) return;
+            var inp = document.getElementById("wish-edit-input");
+            if (inp) ew.text = inp.value;
+            var text = ew.text.trim();
+            var id = ew.id;
+            var stopId = ew.stopId || ui.openListId;
+            var target = wishItems(stopId).filter(function (w) { return w.id === id; })[0];
+            if (text.length > WISH_TEXT_MAX) {
+              ew.err = "已超過 " + WISH_TEXT_MAX + " 字上限（目前 " + text.length + " 字），請刪減 " + (text.length - WISH_TEXT_MAX) + " 字後再儲存。";
+              syncWishEditModalStatus();
+              if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
+              return;
+            }
             if (!text && !(target && wishPhotoIdsOf(target).length)) {
-              var el = document.getElementById("wish-edit-input");
-              if (el) el.focus();
+              ew.err = "沒有照片的項目不能留空文字；若要移除整個項目請關閉後按「刪除」。";
+              syncWishEditModalStatus();
+              if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
               return;
             }
             guardSensitive(text, function () {
-              wishItems(ui.openListId).forEach(function (w) { if (w.id === id) w.text = text; });
+              wishItems(stopId).forEach(function (w) { if (w.id === id) w.text = text; });
               ui.editingWish = null;
-              save();
-              render();
+              var savedOk = save();
+              ui.wishNotice = savedOk ? "已更新清單文字並儲存。" : null;
+              ui.wishError = savedOk ? null : "文字儲存失敗：請到「管理」分頁匯出完整備份 ZIP，並確認不是用無痕模式開啟。";
+              renderKeepScroll();
             }, "#wish-edit-input");
           });
         });
         app.querySelectorAll("[data-wish-cancel]").forEach(function (btn) {
-          btn.addEventListener("click", function () { ui.editingWish = null; render(); });
+          btn.addEventListener("click", requestCloseWishEdit);
+        });
+        app.querySelectorAll("[data-wish-discard-keep]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (!ui.editingWish) return;
+            ui.editingWish.confirmDiscard = false;
+            syncWishEditModalStatus();
+            var el = document.getElementById("wish-edit-input");
+            if (el) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+          });
+        });
+        app.querySelectorAll("[data-wish-discard-yes]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            ui.editingWish = null;
+            renderKeepScroll();
+          });
         });
         app.querySelectorAll("[data-wish-simblock]").forEach(function (btn) {
           btn.addEventListener("click", function () {
@@ -10864,9 +11131,12 @@
         });
         app.querySelectorAll("[data-wish-photo-zoom]").forEach(function (btn) {
           btn.addEventListener("click", function () {
+            var editInp = document.getElementById("wish-edit-input");
+            if (editInp && ui.editingWish) ui.editingWish.text = editInp.value;
             var id = Number(btn.getAttribute("data-wish-photo-zoom"));
             var idx = Number(btn.getAttribute("data-wish-photo-idx")) || 0;
-            var item = wishItems(ui.openListId).filter(function (w) { return w.id === id; })[0];
+            var stopId = btn.getAttribute("data-wish-stop-id") || ui.openListId;
+            var item = wishItems(stopId).filter(function (w) { return w.id === id; })[0];
             if (!item) return;
             var pids = wishPhotoIdsOf(item);
             var gallery = [];
@@ -10883,10 +11153,10 @@
               src: gallery[mappedIdx],
               gallery: gallery.length > 1 ? gallery : null,
               idx: mappedIdx,
-              title: wishItemLabel(item),
+              title: wishZoomTitle(item),
               big: false
             };
-            render();
+            renderKeepScroll();
           });
         });
         var applyWheelMin = document.getElementById("apply-wheel-min");
@@ -11769,8 +12039,26 @@
         if (e.key === "Escape" && (ui.zoom || ui.phrase)) {
           ui.zoom = null;
           ui.phrase = null;
-          render();
+          renderKeepScroll();
+          return;
         }
+        if (e.key === "Escape" && ui.editingWish) {
+          var escBtn = app.querySelector("[data-wish-cancel]");
+          if (escBtn) escBtn.click();
+          else { ui.editingWish = null; renderKeepScroll(); }
+        }
+      });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", syncWishEditViewport);
+        window.visualViewport.addEventListener("scroll", syncWishEditViewport);
+      }
+      var wishClampResizeTimer = null;
+      window.addEventListener("resize", function () {
+        if (wishClampResizeTimer) clearTimeout(wishClampResizeTimer);
+        wishClampResizeTimer = setTimeout(function () {
+          wishClampResizeTimer = null;
+          syncWishTextClamps();
+        }, 120);
       });
       // Service Worker (GitHub Pages): sw.js sits next to index.html
       // in the repo root, so its scope covers the whole page and

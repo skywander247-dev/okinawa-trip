@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.23.2 (Self-healing IDB photo restore, custom stop coord nav & clean post-import state) — Root Service Worker
-var CACHE = "okinawa-github-v2.23.2";
+// Okinawa Trip Assistant v2.24 (Wishlist focused edit modal, 1000-char limit, auto-grow textarea & 3-line auto-collapse) — Root Service Worker
+var CACHE = "okinawa-github-v2.24";
 var CORE = [
   "./",
   "./index.html",

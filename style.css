@@ -549,7 +549,8 @@
         padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
       }
       .overlay-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1rem; color: #ffffff; }
-      .overlay-bar .t { font-family: var(--font-round); font-weight: 900; font-size: 0.95rem; }
+      .overlay.zoom-on-top { z-index: 70; }
+      .overlay-bar .t { font-family: var(--font-round); font-weight: 900; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
       .overlay-bar button {
         border: 3.5px solid #ffffff; background: var(--c-red); color: #fff;
         border-radius: var(--r-pill); padding: 0.35rem 1.05rem;
@@ -646,11 +647,113 @@
         box-shadow: 3px 3.5px 0 var(--shadow);
       }
       .wish-mini.danger, .visit-mini.danger { color: #d92c26; }
-      .wish-add { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 0.55rem; }
-      .wish-add .input { flex: 1 1 9rem; min-width: 0; margin-top: 0; }
+      /* v2.24: Wishlist multi-line display (3-line auto-collapse) + auto-grow add textarea + focused edit modal */
+      .wish-item-row { display: flex; align-items: flex-start; gap: 0.55rem; min-width: 0; }
+      .wish-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+      ul.wish-items label.wish-item-text-wrap { display: block; cursor: pointer; line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
+      .wish-item-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; line-height: 1.55; }
+      .wish-item-text.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+      .wish-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.1rem; }
+      .wish-item-meta[hidden] { display: none; }
+      .wish-expand-btn {
+        min-height: 1.75rem; padding: 0.08rem 0.65rem;
+        border: 2px solid var(--ink); border-radius: var(--r-pill);
+        background: color-mix(in srgb, var(--c-yellow) 28%, var(--surface));
+        color: var(--text);
+        font-family: var(--font-round); font-size: 0.78rem; font-weight: 900; line-height: 1.2;
+        box-shadow: 2px 2.5px 0 var(--shadow);
+        cursor: pointer; -webkit-tap-highlight-color: transparent;
+      }
+      .wish-expand-btn[hidden] { display: none; }
+      .wish-expand-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--shadow); }
+      .wish-char-count { font-size: 0.78rem; font-weight: 800; color: var(--dim); white-space: nowrap; }
+      .wish-char-count.is-near { color: var(--warn-text); }
+      .wish-char-count.is-over { color: #d92c26; }
+      .wish-char-count[hidden] { display: none; }
+      .wish-add { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.6rem; }
+      .wish-add-ta {
+        width: 100%; min-height: 4.25rem; max-height: 11.25rem;
+        margin-top: 0; resize: none; line-height: 1.55; font-size: 16px;
+        overflow-y: auto; overscroll-behavior: contain;
+      }
+      .wish-add-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem 0.6rem; }
+      .wish-add-btns { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
       .wish-add .btn { flex-shrink: 0; }
-      .wish-edit { display: flex; gap: 0.55rem; flex: 1; min-width: 0; }
-      .wish-edit .input { flex: 1; min-width: 0; margin-top: 0; }
+      .wish-add-err { margin: 0; font-size: 0.84rem; line-height: 1.5; }
+      .wish-add-err[hidden] { display: none; }
+      .wish-edit-backdrop {
+        position: fixed; left: 0; right: 0;
+        top: var(--vvtop, 0px);
+        height: var(--vvh, 100dvh);
+        z-index: 55;
+        background: rgba(20, 22, 32, 0.66);
+        display: flex; align-items: center; justify-content: center;
+        padding: 0.65rem;
+        padding-top: max(0.65rem, env(safe-area-inset-top, 0px));
+        padding-bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+        overscroll-behavior: contain;
+      }
+      .wish-edit-dialog {
+        width: 100%; max-width: 34rem;
+        height: min(36rem, 100%);
+        max-height: 100%;
+        display: flex; flex-direction: column; gap: 0.6rem;
+        background: var(--surface); color: var(--text);
+        border: 4px solid var(--ink); border-radius: var(--r-card);
+        box-shadow: 6px 7px 0 var(--shadow);
+        padding: 0.85rem;
+        overflow: hidden;
+        overscroll-behavior: contain;
+      }
+      .wish-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-shrink: 0; }
+      .wish-edit-head-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.6rem; min-width: 0; }
+      .wish-edit-head-text h2 { font-size: 1.08rem; margin: 0; text-decoration: none; }
+      .wish-edit-refs {
+        display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;
+        padding: 0.35rem 0.5rem;
+        border: 2.5px dashed var(--border); border-radius: var(--r-box);
+        background: color-mix(in srgb, var(--c-sky) 10%, var(--surface));
+      }
+      .wish-edit-ref-list { display: flex; gap: 0.45rem; overflow-x: auto; padding: 2px; min-width: 0; }
+      .wish-edit-ref-btn {
+        flex-shrink: 0; width: 3rem; height: 3rem; min-height: 3rem; padding: 0;
+        border: 2.5px solid var(--ink); border-radius: 10px; overflow: hidden;
+        background: var(--surface); box-shadow: 2px 2.5px 0 var(--shadow);
+      }
+      .wish-edit-ref-btn img { display: block; width: 100%; height: 100%; object-fit: cover; }
+      .wish-edit-ref-ph {
+        flex-shrink: 0; width: 3rem; height: 3rem;
+        border: 2px dashed var(--dim); border-radius: 10px;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 0.7rem; color: var(--dim);
+      }
+      .wish-edit-textarea {
+        flex: 1 1 auto; min-height: 6rem; width: 100%; margin-top: 0;
+        resize: none; line-height: 1.6; font-size: 16px;
+        overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+        padding: 0.7rem 0.8rem;
+      }
+      .wish-edit-err { margin: 0; flex-shrink: 0; font-size: 0.85rem; line-height: 1.45; }
+      .wish-edit-err[hidden] { display: none; }
+      .wish-edit-discard {
+        flex-shrink: 0;
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        gap: 0.45rem 0.6rem;
+        padding: 0.5rem 0.7rem;
+        border: 3px dashed var(--ink); border-radius: var(--r-box);
+        background: var(--c-yellow); color: #17171c;
+        font-size: 0.85rem; font-weight: 800; line-height: 1.4;
+      }
+      .wish-edit-discard[hidden] { display: none; }
+      .wish-edit-discard-btns { display: flex; gap: 0.45rem; }
+      .wish-edit-discard .visit-mini, .wish-edit-discard .wish-mini { background: var(--surface); color: var(--text); }
+      .wish-edit-discard .wish-mini.danger { color: #d92c26; }
+      .wish-edit-foot { display: flex; gap: 0.65rem; flex-shrink: 0; }
+      .wish-edit-foot .btn { flex: 1 1 0; min-height: 2.85rem; }
+      @media (prefers-color-scheme: dark) {
+        .wish-char-count.is-over { color: #ff8a7a; }
+        .wish-edit-discard .wish-mini.danger { color: #ff8a7a; }
+      }
       .wish-sim-banner {
         display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
         gap: 0.45rem 0.65rem;
@@ -669,7 +772,7 @@
       .wish-mini:disabled, .wish-draft-x:disabled {
         opacity: 0.42; cursor: not-allowed; box-shadow: none;
       }
-      .wish-add .input:disabled {
+      .wish-add .input:disabled, .wish-add-ta:disabled {
         opacity: 0.6;
         background: color-mix(in srgb, var(--border) 45%, var(--surface));
         color: var(--dim);
