@@ -12733,3 +12733,4 @@
         geoSampleNow("open");
       }
       }
+// Okinawa Trip Assistant v2.27 release package

@@ -100,3 +100,4 @@ self.addEventListener("fetch", function (event) {
     })
   );
 });
+// Okinawa Trip Assistant v2.27 service worker package
