@@ -1,6 +1,6 @@
 
       "use strict";
-      var APP_VERSION = "v2.27";
+      var APP_VERSION = "v2.28";
       var DATA_CACHE_KEY = "okinawa-itinerary-cache-v2.1";
       // External itinerary.json loader with offline localStorage cache fallback.
       // Safe under Cloudflare Access / GitHub Pages (verifies JSON content-type).
@@ -8261,8 +8261,10 @@
           ' aria-expanded="' + expanded + '" aria-label="' + (expanded ? "縮小" : "放大") + "照片：" + esc(p.caption) + '">' +
           '<img src="' + esc(imgSrc) + '" data-photo-key="' + esc(key) + '"' + (imgSrc.indexOf("https://upload.wikimedia.org/") === 0 ? ' crossorigin="anonymous"' : '') + fbAttr + ' alt="' + esc(p.caption) + '" loading="lazy" decoding="async" width="800" height="500" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;return;}var f=this.closest(&quot;figure&quot;);if(f)f.classList.add(&quot;photo-missing&quot;);">' +
           "</button>" +
-          "<figcaption>" + esc(p.caption) + " · 照片來源：" +
-          '<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost) + "</a>" +
+          "<figcaption>" + esc(p.caption) +
+          (p.sourceUrl
+            ? ' · 照片來源：<a href="' + esc(p.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(p.sourceHost || p.sourceUrl) + "</a>"
+            : (p.sourceHost ? " · 照片來源：" + esc(p.sourceHost) : "")) +
           "</figcaption></figure>";
       }
 
@@ -12733,4 +12735,4 @@
         geoSampleNow("open");
       }
       }
-// Okinawa Trip Assistant v2.27 release package
+// Okinawa Trip Assistant v2.28 release package (custom stop photos + clean local photo captions)

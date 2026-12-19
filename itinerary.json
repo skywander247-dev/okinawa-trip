@@ -15,7 +15,7 @@
       "lng": 127.65046,
       "navQuery": "那覇空港",
       "radius": 200,
-      "photo": "naha-airport",
+      "photo": "naha-airport-arrival",
       "extras": []
     },
     {
@@ -31,7 +31,7 @@
       "lng": 127.65046,
       "navQuery": "那覇空港",
       "radius": 200,
-      "photo": "pork-egg-onigiri",
+      "photo": "airport-lunch",
       "extras": []
     },
     {
@@ -47,7 +47,7 @@
       "lng": 127.65046,
       "navQuery": "那覇空港",
       "radius": 200,
-      "photo": "ots-rental",
+      "photo": "ots-shuttle",
       "extras": []
     },
     {
@@ -827,18 +827,16 @@
       "sourceHost": "commons.wikimedia.org"
     },
     "big-express": {
-      "caption": "AEON 集團超市採買示意",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b3/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg/800px-JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
-      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b3/JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
-      "sourceUrl": "https://commons.wikimedia.org/wiki/File:JP_%E6%97%A5%E6%9C%AC_Japan_%E6%B2%96%E7%B9%A9_OKINAWA_%E6%B5%A6%E6%B7%BB%E5%B8%82_Urasoe-city_AEON_Supermarket_frozen_food_February_2026_N13P_01.jpg",
-      "sourceHost": "commons.wikimedia.org"
+      "caption": "AEON BIG Express 本部店外觀",
+      "url": "assets/photo-big-express.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
     },
     "marine-piazza": {
-      "caption": "本部町備瀨海岸景觀（鄰近 Marine Piazza Okinawa）",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a0/View_of_Emerald_Beach,_Okinawa_01.jpg/800px-View_of_Emerald_Beach,_Okinawa_01.jpg",
-      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a0/View_of_Emerald_Beach,_Okinawa_01.jpg",
-      "sourceUrl": "https://commons.wikimedia.org/wiki/File:View_of_Emerald_Beach,_Okinawa_01.jpg",
-      "sourceHost": "commons.wikimedia.org"
+      "caption": "Marine Piazza Okinawa 飯店與海景草坪",
+      "url": "assets/photo-marine-piazza.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
     },
     "heart-rock": {
       "caption": "古宇利島心形岩（ティーヌ浜）",
@@ -848,11 +846,10 @@
       "sourceHost": "commons.wikimedia.org"
     },
     "kouri-tower": {
-      "caption": "從古宇利海洋塔俯瞰古宇利大橋",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Kouri_Bridge_(15130568259).jpg/800px-Kouri_Bridge_(15130568259).jpg",
-      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/4/41/Kouri_Bridge_(15130568259).jpg",
-      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kouri_Bridge_(15130568259).jpg",
-      "sourceHost": "commons.wikimedia.org"
+      "caption": "古宇利海洋塔（Kouri Ocean Tower）入口",
+      "url": "assets/photo-kouri-tower.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
     },
     "kouri-shrimp": {
       "caption": "蒜香蝦餐料理示意",
@@ -981,11 +978,10 @@
       "sourceHost": "commons.wikimedia.org"
     },
     "daruma-temple": {
-      "caption": "首里古都歷史地標・守禮門",
-      "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/79/Shurei-mon.jpeg/800px-Shurei-mon.jpeg",
-      "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/7/79/Shurei-mon.jpeg",
-      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Shurei-mon.jpeg",
-      "sourceHost": "commons.wikimedia.org"
+      "caption": "西來院達磨寺・七色不倒翁御守",
+      "url": "assets/photo-daruma-temple.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
     },
     "umi-budo": {
       "caption": "沖繩特產海葡萄（海ぶどう）",
@@ -1049,6 +1045,24 @@
       "fallbackUrl": "https://upload.wikimedia.org/wikipedia/commons/3/3c/Naha_City_First_Makishi_Public_Market_new_building.JPG",
       "sourceUrl": "https://commons.wikimedia.org/wiki/File:Naha_City_First_Makishi_Public_Market_new_building.JPG",
       "sourceHost": "commons.wikimedia.org"
+    },
+    "naha-airport-arrival": {
+      "caption": "那霸機場大廳（OKINAWA 皮卡丘打卡牆）",
+      "url": "assets/photo-naha-airport-arrival.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
+    },
+    "airport-lunch": {
+      "caption": "那霸機場中餐（A&W 漢堡與漂浮麥根沙士）",
+      "url": "assets/photo-airport-lunch.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
+    },
+    "ots-shuttle": {
+      "caption": "那霸機場 10A 租車接駁站與 OTS 接駁巴士",
+      "url": "assets/photo-ots-shuttle.jpg",
+      "sourceUrl": "",
+      "sourceHost": "使用者自訂圖片"
     }
   }
 }

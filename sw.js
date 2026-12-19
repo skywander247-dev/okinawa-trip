@@ -1,5 +1,5 @@
-// Okinawa Trip Assistant v2.27 (Viewport scroll stability, top-aligned stop anchoring on 我的清單/抽屜 open & zero idle drift) — Root Service Worker
-var CACHE = "okinawa-github-v2.27";
+// Okinawa Trip Assistant v2.28 (Custom stop photos for 7 itinerary stops + offline pre-cache) — Root Service Worker
+var CACHE = "okinawa-github-v2.28";
 var CORE = [
   "./",
   "./index.html",
@@ -14,7 +14,14 @@ var CORE = [
   "./assets/hospitals.png",
   "./assets/symptoms.png",
   "./assets/ots-route.jpg",
-  "./assets/okinawa-map.png"
+  "./assets/okinawa-map.png",
+  "./assets/photo-daruma-temple.jpg",
+  "./assets/photo-naha-airport-arrival.jpg",
+  "./assets/photo-airport-lunch.jpg",
+  "./assets/photo-ots-shuttle.jpg",
+  "./assets/photo-big-express.jpg",
+  "./assets/photo-marine-piazza.jpg",
+  "./assets/photo-kouri-tower.jpg"
 ];
 
 self.addEventListener("install", function (event) {
@@ -100,4 +107,4 @@ self.addEventListener("fetch", function (event) {
     })
   );
 });
-// Okinawa Trip Assistant v2.27 service worker package
+// Okinawa Trip Assistant v2.28 service worker package
